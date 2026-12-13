@@ -1,0 +1,243 @@
+
+name: Build iPad Test
+
+on:
+  push:
+    branches:
+      - fix-notifications
+    paths:
+      - '.github/workflows/build-ipad.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipad:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -z "$XCODE" ]]; then
+            XCODE=$(xcode-select -p)
+            XCODE="${XCODE%/Contents/Developer}"
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Download and verify legacy SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/legacy-sdk"
+          mkdir -p "$DIR"
+
+          gh release download xcode13-sdk-stubs-v1 \
+            --repo ha-dashboard/ios-app \
+            --pattern iPhoneOS-armv7-stubs.tar.gz \
+            --dir "$DIR"
+
+          ARCHIVE="$DIR/iPhoneOS-armv7-stubs.tar.gz"
+          echo "7b89a8882d60246b0ba53ed4a61363a0cbcad648e5b36874940bf4ee400c2dfc  $ARCHIVE" | shasum -a 256 -c -
+
+          tar xzf "$ARCHIVE" -C "$DIR"
+          test -f "$DIR/iPhoneOS.sdk/SDKSettings.plist"
+          echo "LEGACY_SDK=$DIR/iPhoneOS.sdk" >> "$GITHUB_ENV"
+
+      - name: Isolate test application
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          changes = {
+              "HADashboard/Auth/HAKeychainHelper.m": [
+                  ("com.hadashboard.app.keychain",
+                   "com.hadashboard.ipadtest.keychain"),
+              ],
+              "HADashboard/Streaming/HARTSPCredentialManager.m": [
+                  ('@"com.hadashboard.app"',
+                   '@"com.hadashboard.ipadtest"'),
+              ],
+              "HADashboard/Networking/HADeviceRegistration.m": [
+                  ("io.hadashboard.app",
+                   "io.hadashboard.ipadtest"),
+                  ("[UIDevice currentDevice].identifierForVendor.UUIDString",
+                   "[[NSUUID UUID] UUIDString]"),
+              ],
+          }
+
+          for filename, replacements in changes.items():
+              path = Path(filename)
+              content = path.read_text()
+              for old, new in replacements:
+                  assert old in content, (filename, old)
+                  content = content.replace(old, new)
+              path.write_text(content)
+          PY
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build resource template
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -scheme HADashboard \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/template \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            PRODUCT_BUNDLE_IDENTIFIER=com.hadashboard.ipadtest \
+            MARKETING_VERSION=1.3.1 \
+            CURRENT_PROJECT_VERSION=350 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_DEBUG_DYLIB=NO
+
+      - name: Compile legacy arm64 executable
+        run: |
+          set -euo pipefail
+
+          CLANG="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VER=$(plutil -extract Version raw "$SDK/SDKSettings.plist")
+
+          mkdir -p build/arm64-obj
+
+          INCLUDES=()
+          while IFS= read -r DIR; do
+            INCLUDES+=("-I$PWD/$DIR")
+          done < <(find HADashboard Vendor -type d \
+            -not -path '*/iOSSnapshotTestCase/*' \
+            -not -path '*/MDI/*' \
+            -not -path '*/Assets.xcassets/*' \
+            -not -path '*/.git/*')
+
+          while IFS= read -r SRC; do
+            OBJ=$(echo "$SRC" | sed 's|/|_|g; s|\.m$|.o|')
+            "$CLANG" \
+              --target=arm64-apple-ios9.0 \
+              -isysroot "$SDK" \
+              -x objective-c \
+              -fobjc-arc -fmodules -Os -DNDEBUG -g \
+              -Werror=unguarded-availability \
+              "${INCLUDES[@]}" \
+              -c "$SRC" \
+              -o "build/arm64-obj/$OBJ"
+          done < <(find HADashboard Vendor -name '*.m' \
+            -not -path '*/iOSSnapshotTestCase/*' \
+            -not -path '*/MDI/*')
+
+          "$CLANG" \
+            --target=arm64-apple-ios9.0 \
+            -isysroot "$LEGACY_SDK" \
+            -framework Foundation \
+            -framework UIKit \
+            -framework CoreFoundation \
+            -framework CoreGraphics \
+            -framework CoreText \
+            -framework QuartzCore \
+            -framework Security \
+            -framework CFNetwork \
+            -framework AVFoundation \
+            -framework AudioToolbox \
+            -framework CoreMedia \
+            -framework CoreVideo \
+            -framework VideoToolbox \
+            -fobjc-arc -dead_strip \
+            -Xlinker -platform_version \
+            -Xlinker ios \
+            -Xlinker 9.0 \
+            -Xlinker "$SDK_VER" \
+            build/arm64-obj/*.o \
+            -o build/arm64-thin
+
+      - name: Package test application
+        run: |
+          set -euo pipefail
+
+          mkdir -p build/package/Payload
+
+          APP="build/package/Payload/HA Dashboard.app"
+
+          ditto \
+            "build/template/Build/Products/Release-iphoneos/HA Dashboard.app" \
+            "$APP"
+
+          cp build/arm64-thin "$APP/HA Dashboard"
+
+          rm -rf "$APP/_CodeSignature"
+          rm -f "$APP/embedded.mobileprovision"
+          rm -rf "$APP/LaunchScreen.storyboardc"
+
+          xcrun ibtool \
+            --compile "$APP/LaunchScreen.storyboardc" \
+            HADashboard/LaunchScreen.storyboard \
+            --minimum-deployment-target 9.0 \
+            --target-device ipad \
+            --target-device iphone
+
+          PLIST="$APP/Info.plist"
+
+          plutil -replace MinimumOSVersion -string "9.0" "$PLIST"
+          plutil -replace CFBundleIdentifier -string "com.hadashboard.ipadtest" "$PLIST"
+          plutil -replace CFBundleDisplayName -string "HA Dashboard Test" "$PLIST"
+          plutil -remove UILaunchScreen "$PLIST" 2>/dev/null || true
+          plutil -replace UIRequiredDeviceCapabilities -json '["arm64"]' "$PLIST"
+
+          plutil -replace UILaunchStoryboardName -string "LaunchScreen" "$PLIST" 2>/dev/null || \
+            plutil -insert UILaunchStoryboardName -string "LaunchScreen" "$PLIST"
+
+          ICON="HADashboard/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+
+          sips -z 76 76 "$ICON" --out "$APP/AppIcon76x76~ipad.png"
+          sips -z 152 152 "$ICON" --out "$APP/AppIcon76x76@2x~ipad.png"
+
+          codesign --force --sign - --timestamp=none "$APP"
+
+          codesign --verify --deep --strict "$APP"
+
+          test "$(lipo -archs "$APP/HA Dashboard")" = "arm64"
+
+          MINIMUM=$(otool -l "$APP/HA Dashboard" | awk '
+            $1 == "cmd" && ($2 == "LC_VERSION_MIN_IPHONEOS" || $2 == "LC_BUILD_VERSION") { wanted = 1; next }
+            wanted && ($1 == "version" || $1 == "minos") { print $2; wanted = 0 }
+          ')
+
+          echo "Executable minimum iOS: $MINIMUM"
+          test "$MINIMUM" = "9.0"
+
+          plutil -lint "$PLIST"
+          test -f "$APP/PrivacyInfo.xcprivacy"
+
+          cd build/package
+          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test.ipa
+          cd ..
+
+          shasum -a 256 HADashboard-iPad-Test.ipa > HADashboard-iPad-Test.sha256
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: HADashboard-iPad-Test
+          path: |
+            build/HADashboard-iPad-Test.ipa
+            build/HADashboard-iPad-Test.sha256
+          retention-days: 7
+          if-no-files-found: error
