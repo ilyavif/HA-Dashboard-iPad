@@ -252,7 +252,7 @@ jobs:
             STRINGS="$APP/$lang.lproj/Localizable.strings"
             plutil -lint "$STRINGS"
             # Verify these strings make it into the IPA, not just into the source tree.
-            plutil -convert xml1 -o - "$STRINGS" | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); assert all(isinstance(p.get(k),str) and p[k].strip() for k in ("settings.display.behavior","settings.display.active","settings.display.idle","settings.display.mode_schedule","settings.diagnostics.title"))'
+            plutil -convert xml1 -o - "$STRINGS" | python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); assert all(isinstance(p.get(k),str) and p[k].strip() for k in ("settings.display.behavior","settings.display.active","settings.display.idle","settings.display.mode_schedule","settings.diagnostics.title"))'
           done
           plutil -lint "$PLIST"
           test -f "$APP/PrivacyInfo.xcprivacy"
