@@ -93,6 +93,8 @@ jobs:
           set -euo pipefail
           cc -std=c99 -Wall -Wextra -Werror scripts/test_display_schedule.c -o "$RUNNER_TEMP/test-display-schedule"
           "$RUNNER_TEMP/test-display-schedule"
+          cc -std=c99 -Wall -Wextra -Werror scripts/test_safe_diagnostics.c -o "$RUNNER_TEMP/test-safe-diagnostics"
+          "$RUNNER_TEMP/test-safe-diagnostics"
           python3 scripts/check_translations.py --strict .
           xcodebuild test \
             -scheme HADashboard \
@@ -106,6 +108,8 @@ jobs:
             -only-testing:HADashboardTests/HAAuthManagerTests \
             -only-testing:HADashboardTests/HAOAuthClientTests \
             -only-testing:HADashboardTests/HAConnectionManagerReconnectTests \
+            -only-testing:HADashboardTests/HASettingsLayoutTests \
+            -only-testing:HADashboardTests/HASafeDiagnosticsTests \
             -only-testing:HADashboardTests/HANotificationPresenterTests
 
       - name: Build resource template
@@ -248,7 +252,7 @@ jobs:
             STRINGS="$APP/$lang.lproj/Localizable.strings"
             plutil -lint "$STRINGS"
             # Verify these strings make it into the IPA, not just into the source tree.
-            plutil -convert xml1 -o - "$STRINGS" | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); assert all(isinstance(p.get(k),str) and p[k].strip() for k in ("settings.display.behavior","settings.display.active","settings.display.idle","settings.display.mode_schedule"))'
+            plutil -convert xml1 -o - "$STRINGS" | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); assert all(isinstance(p.get(k),str) and p[k].strip() for k in ("settings.display.behavior","settings.display.active","settings.display.idle","settings.display.mode_schedule","settings.diagnostics.title"))'
           done
           plutil -lint "$PLIST"
           test -f "$APP/PrivacyInfo.xcprivacy"
