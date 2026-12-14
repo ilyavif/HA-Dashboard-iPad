@@ -1,10 +1,9 @@
-
-name: Build iPad Test 351
+name: Build iPad Test 352
 
 on:
   push:
     branches:
-      - build-351
+      - build-352
 
 permissions:
   contents: read
@@ -89,11 +88,12 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
 
-      - name: Test display schedule and screen commands
+      - name: Test localization, display, authentication and notifications
         run: |
           set -euo pipefail
           cc -std=c99 -Wall -Wextra -Werror scripts/test_display_schedule.c -o "$RUNNER_TEMP/test-display-schedule"
           "$RUNNER_TEMP/test-display-schedule"
+          python3 scripts/check_translations.py --strict .
           xcodebuild test \
             -scheme HADashboard \
             -destination 'platform=macOS,variant=Mac Catalyst' \
@@ -102,6 +102,10 @@ jobs:
             IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             -only-testing:HADashboardTests/HAProximityWakeControllerTests \
             -only-testing:HADashboardTests/HARemoteCommandHandlerTests \
+            -parallel-testing-enabled NO \
+            -only-testing:HADashboardTests/HAAuthManagerTests \
+            -only-testing:HADashboardTests/HAOAuthClientTests \
+            -only-testing:HADashboardTests/HAConnectionManagerReconnectTests \
             -only-testing:HADashboardTests/HANotificationPresenterTests
 
       - name: Build resource template
@@ -117,7 +121,7 @@ jobs:
             IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             PRODUCT_BUNDLE_IDENTIFIER=com.hadashboard.ipadtest \
             MARKETING_VERSION=1.3.1 \
-            CURRENT_PROJECT_VERSION=351 \
+            CURRENT_PROJECT_VERSION=352 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -236,22 +240,31 @@ jobs:
           echo "Executable minimum iOS: $MINIMUM"
           test "$MINIMUM" = "9.0"
 
-          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "351"
+          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "352"
+          test "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = "com.hadashboard.ipadtest"
+          test "$(plutil -extract MinimumOSVersion raw "$PLIST")" = "9.0"
+          test ! -e "$APP/embedded.mobileprovision"
+          for lang in en fr; do
+            STRINGS="$APP/$lang.lproj/Localizable.strings"
+            plutil -lint "$STRINGS"
+            # Verify these strings make it into the IPA, not just into the source tree.
+            plutil -convert xml1 -o - "$STRINGS" | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); assert all(isinstance(p.get(k),str) and p[k].strip() for k in ("settings.display.behavior","settings.display.active","settings.display.idle","settings.display.mode_schedule"))'
+          done
           plutil -lint "$PLIST"
           test -f "$APP/PrivacyInfo.xcprivacy"
 
           cd build/package
-          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-351.ipa
+          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-352.ipa
           cd ..
 
-          shasum -a 256 HADashboard-iPad-Test-351.ipa > HADashboard-iPad-Test-351.sha256
+          shasum -a 256 HADashboard-iPad-Test-352.ipa > HADashboard-iPad-Test-352.sha256
 
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HADashboard-iPad-Test-351
+          name: HADashboard-iPad-Test-352
           path: |
-            build/HADashboard-iPad-Test-351.ipa
-            build/HADashboard-iPad-Test-351.sha256
+            build/HADashboard-iPad-Test-352.ipa
+            build/HADashboard-iPad-Test-352.sha256
           retention-days: 7
           if-no-files-found: error
