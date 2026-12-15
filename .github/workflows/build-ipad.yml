@@ -1,9 +1,9 @@
-name: Build iPad Test 352
+name: Build iPad Test 353
 
 on:
   push:
     branches:
-      - build-352
+      - build-353
 
 permissions:
   contents: read
@@ -125,7 +125,7 @@ jobs:
             IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             PRODUCT_BUNDLE_IDENTIFIER=com.hadashboard.ipadtest \
             MARKETING_VERSION=1.3.1 \
-            CURRENT_PROJECT_VERSION=352 \
+            CURRENT_PROJECT_VERSION=353 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -244,11 +244,12 @@ jobs:
           echo "Executable minimum iOS: $MINIMUM"
           test "$MINIMUM" = "9.0"
 
-          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "352"
+          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "353"
+          test "$(plutil -extract CFBundleShortVersionString raw "$PLIST")" = "1.3.1"
           test "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = "com.hadashboard.ipadtest"
           test "$(plutil -extract MinimumOSVersion raw "$PLIST")" = "9.0"
           test ! -e "$APP/embedded.mobileprovision"
-          for lang in en fr; do
+          for lang in en fr ru; do
             STRINGS="$APP/$lang.lproj/Localizable.strings"
             plutil -lint "$STRINGS"
             # Verify these strings make it into the IPA, not just into the source tree.
@@ -258,17 +259,17 @@ jobs:
           test -f "$APP/PrivacyInfo.xcprivacy"
 
           cd build/package
-          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-352.ipa
+          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-353.ipa
           cd ..
 
-          shasum -a 256 HADashboard-iPad-Test-352.ipa > HADashboard-iPad-Test-352.sha256
+          shasum -a 256 HADashboard-iPad-Test-353.ipa > HADashboard-iPad-Test-353.sha256
 
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HADashboard-iPad-Test-352
+          name: HADashboard-iPad-Test-353
           path: |
-            build/HADashboard-iPad-Test-352.ipa
-            build/HADashboard-iPad-Test-352.sha256
+            build/HADashboard-iPad-Test-353.ipa
+            build/HADashboard-iPad-Test-353.sha256
           retention-days: 7
           if-no-files-found: error
