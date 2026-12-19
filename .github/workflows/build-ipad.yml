@@ -272,7 +272,7 @@ jobs:
           git diff --binary b543484b00dd10b0d0a5c6299334a67aa795792e HEAD > build-361.patch
 
       - name: Upload IPA
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43617fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: HADashboard-iPad-Test-361
           path: |
