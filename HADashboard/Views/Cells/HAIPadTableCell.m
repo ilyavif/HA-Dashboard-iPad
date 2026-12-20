@@ -14,7 +14,9 @@ static BOOL HasSecondary(NSDictionary *row) {
 }
 static CGFloat RowHeight(NSDictionary *row, NSDictionary *a) {
     CGFloat value = HAIPadTableClampedSize(a, @"value_font_size", 12, 48);
-    return MAX(HAIPadTableClampedSize(a, @"icon_size", 16, 48) + 10, value + (HasSecondary(row) ? MAX(20, value * .75) : 0) + 14);
+    CGFloat cost = [a[@"cost_font_size"] doubleValue] > 0 ? HAIPadTableClampedSize(a, @"cost_font_size", 9, 40) : value * .75;
+    CGFloat padding = HAIPadTableClampedSize(a, @"row_padding", 8, 24);
+    return MAX(HAIPadTableClampedSize(a, @"icon_size", 16, 48) + 10, value + (HasSecondary(row) ? MAX(18, cost) : 0) + padding);
 }
 static UIColor *Color(NSString *value, UIColor *fallback) {
     return value.length ? ([HATheme colorFromStringOrNil:value] ?: fallback) : fallback;
@@ -51,6 +53,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 - (void)configureWithSection:(HADashboardConfigSection *)section entities:(NSDictionary<NSString *,HAEntity *> *)entities {
     self.table = section.customProperties[@"ipadTable"];
     self.entities = entities;
+    self.contentView.backgroundColor = Color(self.table[@"appearance"][@"background_color"], [HATheme cellBackgroundColor]);
     self.needsRebuild = YES;
     [self setNeedsLayout];
 }
@@ -97,7 +100,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
     if (width <= 30) return;
     UIColor *muted = [HATheme secondaryTextColor];
     if ([t[@"title"] length]) {
-        [self label:t[@"title"] frame:CGRectMake(pad,y,width-2*pad,24) size:17 color:[HATheme primaryTextColor] align:NSTextAlignmentLeft];
+        [self label:t[@"title"] frame:CGRectMake(pad,y,width-2*pad,24) size:HAIPadTableClampedSize(a, @"title_font_size", 11, 24) color:[HATheme primaryTextColor] align:NSTextAlignmentLeft];
         y += 28;
     }
     CGFloat iconSize = HAIPadTableClampedSize(a, @"icon_size", 16, 48);
@@ -105,11 +108,13 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
     CGFloat leading = MIN(width * .29, names ? 120 : MAX(52, iconSize + 12));
     CGFloat column = (width - 2*pad - leading) / headers.count;
     if (column < 12) return;
-    for (NSUInteger i=0; i<headers.count; i++) [self label:headers[i] frame:CGRectMake(pad+leading+i*column+3,y,column-6,28) size:17 color:muted align:NSTextAlignmentCenter];
+    for (NSUInteger i=0; i<headers.count; i++) [self label:headers[i] frame:CGRectMake(pad+leading+i*column+3,y,column-6,28) size:HAIPadTableClampedSize(a, @"header_font_size", 10, 24) color:muted align:NSTextAlignmentCenter];
     y += 30;
     CGFloat dividerStart = y - 28;
     CGFloat valueSize = HAIPadTableClampedSize(a, @"value_font_size", 12, 48);
     CGFloat unitSize = HAIPadTableClampedSize(a, @"unit_font_size", 7, valueSize);
+    CGFloat costSize = [a[@"cost_font_size"] doubleValue] > 0 ? HAIPadTableClampedSize(a, @"cost_font_size", 9, 40) : valueSize*.75;
+    CGFloat costUnitSize = [a[@"cost_unit_font_size"] doubleValue] > 0 ? HAIPadTableClampedSize(a, @"cost_unit_font_size", 7, costSize) : unitSize*.75;
     for (NSDictionary *row in rows) {
         CGFloat h = RowHeight(row, a);
         if ([a[@"horizontal_dividers"] boolValue]) [self line:CGRectMake(pad,y,width-2*pad,1)];
@@ -120,7 +125,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
             UILabel *icon = [self label:glyph frame:CGRectMake(pad,y+(showName ? 4 : (h-ih)/2),leading,ih) size:ih color:Color(row[@"icon_color"], muted) align:NSTextAlignmentCenter];
             icon.font = [HAIconMapper mdiFontOfSize:ih];
         }
-        if (showName) [self label:row[@"name"] frame:CGRectMake(pad,y+(glyph.length && [row[@"icon"] length] ? h-22 : (h-22)/2),leading,22) size:15 color:muted align:NSTextAlignmentCenter];
+        if (showName) [self label:row[@"name"] frame:CGRectMake(pad,y+(glyph.length && [row[@"icon"] length] ? h-22 : (h-22)/2),leading,22) size:HAIPadTableClampedSize(a, @"resource_name_font_size", 9, 22) color:muted align:NSTextAlignmentCenter];
         NSArray *cells = row[@"cells"];
         for (NSUInteger i=0;i<headers.count && i<cells.count;i++) {
             NSDictionary *c = cells[i]; BOOL secondary = [c[@"secondary"] count] > 0;
@@ -128,7 +133,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
             if (secondary) {
                 CGFloat top = y+5, mainH = h*.54;
                 [self value:c[@"value"] frame:CGRectMake(x,top,column-8,mainH) size:valueSize unitSize:unitSize appearance:a];
-                [self value:c[@"secondary"] frame:CGRectMake(x,top+mainH,column-8,h-mainH-9) size:valueSize*.75 unitSize:unitSize*.75 appearance:a];
+                [self value:c[@"secondary"] frame:CGRectMake(x,top+mainH,column-8,h-mainH-9) size:costSize unitSize:costUnitSize appearance:a];
             } else {
                 [self value:c[@"value"] frame:CGRectMake(x,y+3,column-8,h-6) size:valueSize unitSize:unitSize appearance:a];
             }

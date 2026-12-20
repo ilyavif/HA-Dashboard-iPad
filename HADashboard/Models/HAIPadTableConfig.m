@@ -29,7 +29,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
 + (NSDictionary *)normalizeCard:(NSDictionary *)card {
     card = Dict(card);
     NSDictionary *appearance = Dict(card[@"appearance"]);
-    NSMutableDictionary *a = [@{@"decimals": @0, @"show_resource_names": @YES, @"horizontal_dividers": @YES, @"vertical_dividers": @YES, @"icon_size": @36, @"value_font_size": @30, @"unit_font_size": @15, @"value_color": @"#FFFFFF", @"cost_color": @"#86EFAC"} mutableCopy];
+    NSMutableDictionary *a = [@{@"decimals": @0, @"show_resource_names": @YES, @"horizontal_dividers": @YES, @"vertical_dividers": @YES, @"icon_size": @36, @"value_font_size": @30, @"unit_font_size": @15, @"value_color": @"#FFFFFF", @"cost_color": @"#86EFAC", @"title_font_size": @17, @"header_font_size": @17, @"resource_name_font_size": @15, @"cost_font_size": @0, @"cost_unit_font_size": @0, @"row_padding": @14, @"background_color": @""} mutableCopy];
     for (NSString *k in a.allKeys) {
         id v = appearance[k];
         if (([a[k] isKindOfClass:[NSNumber class]] && Num(v)) || ([a[k] isKindOfClass:[NSString class]] && Str(v))) a[k] = v;
@@ -40,6 +40,51 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
         if (!Num(appearance[@"show_resource_names"])) a[@"show_resource_names"] = @NO;
         NSArray *labels = Array(card[@"headers"]);
         [headers addObjectsFromArray:@[labels.count > 0 && Str(labels[0]) ? labels[0] : @"Сегодня", labels.count > 1 && Str(labels[1]) ? labels[1] : @"За месяц"]];
+        NSArray *resources = Array(card[@"resources"]);
+        if (resources.count > 0) {
+            NSArray<NSMutableArray *> *totals = @[[NSMutableArray array], [NSMutableArray array]];
+            NSArray *periods = @[@"today", @"month"];
+            for (id raw in resources) {
+                if (rows.count >= 11) break;
+                NSDictionary *r = Dict(raw);
+                NSString *name = Str(r[@"name"]) ?: @"";
+                NSString *unit = Str(r[@"unit"]);
+                NSString *unitLabel = Str(r[@"unit_label"]) ?: unit;
+                NSNumber *tariff = Num(r[@"tariff"]);
+                BOOL include = !Num(r[@"include_in_total"]) || [r[@"include_in_total"] boolValue];
+                NSMutableArray *cells = [NSMutableArray array];
+                for (NSUInteger i = 0; i < periods.count; i++) {
+                    id entry = r[periods[i]];
+                    NSDictionary *d = Dict(entry);
+                    NSString *eid = Str(entry) ?: Str(d[@"entity"]);
+                    NSString *costId = Str(d[@"cost_entity"]);
+                    NSMutableDictionary *value = [Spec(eid, unit, nil) mutableCopy];
+                    if (value.count && unitLabel.length) value[@"unit_label"] = unitLabel;
+                    if (Num(r[@"decimals"])) value[@"decimals"] = r[@"decimals"];
+                    NSMutableDictionary *cost = [(costId.length ? Spec(costId, @"₽", nil) : (tariff ? Spec(eid, unit, tariff) : @{})) mutableCopy];
+                    // Empty, unconfigured resources (e.g. water) do not affect the total.
+                    // A configured cost that becomes unavailable makes the total unavailable,
+                    // rather than silently presenting an incomplete bill.
+                    if (include && cost.count) [totals[i] addObject:[cost copy]];
+                    cost[@"color"] = Str(r[@"cost_color"]) ?: a[@"cost_color"];
+                    if (Num(r[@"cost_decimals"])) cost[@"decimals"] = r[@"cost_decimals"];
+                    if (Str(r[@"value_color"])) value[@"color"] = r[@"value_color"];
+                    [cells addObject:@{@"value": value, @"secondary": cost}];
+                }
+                [rows addObject:@{@"name": name, @"icon": Str(r[@"icon"]) ?: @"", @"icon_color": Str(r[@"icon_color"]) ?: @"#FFFFFF", @"cells": cells}];
+            }
+            NSMutableArray *totalCells = [NSMutableArray array];
+            for (NSUInteger i = 0; i < periods.count; i++) {
+                NSString *totalId = Str(Dict(card[periods[i]])[@"total"]);
+                NSMutableDictionary *total = [(totalId.length ? Spec(totalId, @"₽", nil) : @{@"sum": totals[i], @"unit": @"₽"}) mutableCopy];
+                total[@"color"] = a[@"cost_color"];
+                [totalCells addObject:@{@"value": total}];
+            }
+            if (!Num(card[@"show_total"]) || [card[@"show_total"] boolValue]) {
+                [rows addObject:@{@"name": Str(card[@"total_label"]) ?: @"Итого", @"always_name": @YES, @"cells": totalCells}];
+            }
+            return @{@"title": Str(card[@"title"]) ?: @"", @"headers": headers, @"rows": rows, @"appearance": a};
+        }
         NSMutableArray *electric = [NSMutableArray array], *gas = [NSMutableArray array], *total = [NSMutableArray array];
         for (NSString *period in @[@"today", @"month"]) {
             NSDictionary *d = Dict(card[period]);

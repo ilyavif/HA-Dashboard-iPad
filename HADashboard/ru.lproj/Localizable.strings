@@ -415,3 +415,5 @@
 "cell.weather.dew" = "Точка росы";
 "cell.weather.cloud" = "Облачность";
 "cell.weather.forecast_unavailable" = "Нет прогноза";
+
+"cell.weather.actual" = "Факт";

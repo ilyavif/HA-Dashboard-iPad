@@ -1,0 +1,217 @@
+# Build 362 — configuration for the native iPad application.
+# The custom:ipad-* cards are rendered by the native app, not by HA's browser.
+title: iPad — Дом
+views:
+  - title: Главная
+    path: home
+    icon: mdi:home
+    type: sections
+    max_columns: 3
+    dense_section_placement: false
+    sections:
+      - type: grid
+        column_span: 1
+        cards:
+          - type: weather-forecast
+            entity: weather.forecast_home_assistant
+            name: Погода
+            show_current: true
+            show_forecast: true
+            forecast_type: daily
+            forecast_slots: 3
+            forecast_layout: horizontal
+            forecast_icon_size: 26
+            forecast_font_size: 14
+            temperature_font_size: 36
+            time_zone: Europe/Moscow
+            actual_temperature:
+              entity: sensor.bosch_sensors_outdoor_temperature
+              label: Факт
+              font_size: 36
+              label_font_size: 12
+              decimals: 1
+            detail_attributes:
+              - humidity
+              - wind_speed
+              - pressure
+            detail_labels:
+              humidity: Вл.
+              wind_speed: Вет.
+              pressure: Давл.
+            detail_single_line: true
+            detail_font_size: 12
+            detail_separator: " · "
+            show_wind_direction: false
+            detail_trends:
+              humidity:
+                minutes: 60
+                threshold: 2
+              wind_speed:
+                minutes: 60
+                threshold: 2
+              pressure:
+                minutes: 180
+                threshold: 1
+            grid_options:
+              columns: 12
+              rows: auto
+          - type: custom:ipad-expenses
+            title: Расходы
+            headers:
+              - Сегодня
+              - За месяц
+            total_label: Итого
+            resources:
+              - name: Электричество
+                icon: mdi:flash
+                icon_color: '#FBBF24'
+                unit: kWh
+                unit_label: кВт·ч
+                tariff: 9.32
+                today: sensor.kukhnia_gaz_meter_elektroenergiia_den
+                month: sensor.kukhnia_gaz_meter_elektroenergiia_mesiats
+              - name: Газ
+                icon: mdi:fire
+                icon_color: '#FB923C'
+                unit: m³
+                tariff: 9.39
+                today: sensor.gaz_za_segodnia
+                month: sensor.gaz_za_mesiats
+              - name: Вода
+                icon: mdi:water
+                icon_color: '#38BDF8'
+                unit: m³
+                # Add tariff, today and month when the meters are available.
+            appearance:
+              decimals: 0
+              show_resource_names: false
+              horizontal_dividers: true
+              vertical_dividers: true
+              icon_size: 30
+              value_font_size: 26
+              unit_font_size: 13
+              cost_font_size: 20
+              cost_unit_font_size: 12
+              title_font_size: 16
+              header_font_size: 13
+              resource_name_font_size: 12
+              row_padding: 7
+              value_color: '#FFFFFF'
+              cost_color: '#86EFAC'
+            grid_options:
+              columns: 12
+              rows: auto
+          - type: custom:ipad-graph
+            entities:
+              - entity: sensor.kukhnia_gaz_meter_electricity_power
+                color: '#FBBF24'
+            hours_to_show: 24
+            decimals: 0
+            show_title: false
+            value_alignment: right
+            value_font_size: 40
+            unit_font_size: 19
+            value_color: '#FBBF24'
+            unit_color: '#FBBF24'
+            stats_font_size: 10
+            plot_right_inset: 22
+            time_zone: Europe/Moscow
+            show:
+              extrema: true
+              average: true
+            grid_options:
+              columns: 12
+              rows: 3
+      - type: grid
+        column_span: 2
+        cards:
+          - type: clock
+            clock_style: digital
+            clock_size: large
+            clock_font_size: 88
+            date_font_size: 24
+            time_format: '24'
+            time_zone: Europe/Moscow
+            show_seconds: false
+            date_format:
+              - weekday-long
+              - day-numeric
+              - month-long
+            grid_options:
+              columns: 24
+              rows: 4
+          - type: tile
+            entity: sensor.bosch_sensors_health_status
+            name: Котёл Bosch
+            icon: mdi:water-boiler
+            vertical: true
+            icon_size: 36
+            name_font_size: 18
+            state_font_size: 15
+            state_labels:
+              ok: Всё в норме
+            state_colors:
+              ok: '#86EFAC'
+            grid_options:
+              columns: 24
+              rows: 2
+          - type: heading
+            heading: Состояние дома
+            icon: mdi:home-check-outline
+          - type: tile
+            entity: sensor.bosch_dishwasher_operation_state
+            name: Посудомойка
+            icon: mdi:dishwasher
+            icon_size: 32
+            name_font_size: 16
+            state_font_size: 13
+            state_labels:
+              ready: Готова
+            grid_options:
+              columns: 12
+              rows: 2
+          - type: tile
+            entity: binary_sensor.lumi_lumi_sensor_magnet_otkrytie
+            name: Входная дверь
+            icon: mdi:door
+            icon_size: 32
+            name_font_size: 16
+            state_font_size: 13
+            grid_options:
+              columns: 12
+              rows: 2
+          - type: tile
+            entity: binary_sensor.bosch_sensors_flamestatus
+            name: Горелка котла
+            icon: mdi:fire
+            icon_size: 32
+            name_font_size: 16
+            state_font_size: 13
+            grid_options:
+              columns: 12
+              rows: 2
+          - type: tile
+            entity: switch.podsvetka_lestnitsa_sonoff_1002587b3c_1
+            name: Подсветка лестницы
+            icon: mdi:stairs
+            icon_size: 32
+            name_font_size: 16
+            state_font_size: 13
+            tap_action:
+              action: toggle
+            icon_tap_action:
+              action: toggle
+            grid_options:
+              columns: 12
+              rows: 2
+  - title: Камеры
+    path: cameras
+    icon: mdi:cctv
+    type: masonry
+    cards:
+      - type: picture-entity
+        entity: camera.cam9_mainstream
+        name: Камера 9
+        camera_view: live
+        show_name: true
+        show_state: false

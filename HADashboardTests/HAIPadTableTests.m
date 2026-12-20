@@ -11,9 +11,11 @@
 #import "HAGraphView.h"
 #import "HAWeatherEntityCell.h"
 #import "HAStrings.h"
+#import "HAHistoryManager.h"
 
 @interface HAWeatherEntityCell (Weather361Testing)
 - (void)renderForecast:(NSArray *)forecast entity:(HAEntity *)entity;
+- (NSString *)actualTemperatureTextForEntity:(HAEntity *)entity decimals:(NSInteger)decimals;
 @end
 
 @interface HAGraphCardCell (PowerPrecisionTesting)
@@ -198,6 +200,47 @@
     UIStackView *slot = (UIStackView *)strip.arrangedSubviews.firstObject;
     XCTAssertEqualObjects([(UILabel *)slot.arrangedSubviews.firstObject text], @"15:00");
     XCTAssertEqualObjects([(UILabel *)slot.arrangedSubviews.lastObject text], @"0°C");
+}
+
+- (void)testExtensibleExpensesWaterPlaceholderAndTotal {
+    NSDictionary *card = @{@"type": @"custom:ipad-expenses", @"resources": @[
+        @{@"name": @"Электричество", @"unit": @"kWh", @"tariff": @9.32, @"today": @"sensor.ed", @"month": @"sensor.em"},
+        @{@"name": @"Газ", @"unit": @"m³", @"tariff": @9.39, @"today": @"sensor.gd", @"month": @"sensor.gm"},
+        @{@"name": @"Вода", @"unit": @"m³", @"icon": @"mdi:water", @"icon_color": @"#38BDF8"}]};
+    NSDictionary *config = [HAIPadTableConfig normalizeCard:card];
+    NSArray *rows = config[@"rows"];
+    XCTAssertEqual(rows.count, 4u);
+    NSDictionary *entities = @{@"sensor.ed": [self entity:@"sensor.ed" state:@"8811.25" unit:@"Wh"], @"sensor.gd": [self entity:@"sensor.gd" state:@"10.39" unit:@"m³"]};
+    XCTAssertEqualObjects([HAIPadTableConfig textForSpec:rows[2][@"cells"][0][@"value"] entities:entities decimals:0], @"—");
+    XCTAssertEqualObjects([HAIPadTableConfig textForSpec:rows[2][@"cells"][0][@"secondary"] entities:entities decimals:0], @"—");
+    NSNumber *total = [HAIPadTableConfig numberForSpec:rows[3][@"cells"][0][@"value"] entities:entities];
+    XCTAssertEqualWithAccuracy(total.doubleValue, 8.81125*9.32+10.39*9.39, .0001);
+    XCTAssertEqual([HAIPadTableConfig entityIds:config].count, 4u);
+}
+- (void)testWeatherTrendComparisonAndMissingData {
+    NSArray *samples = @[@{@"timestamp": @1000, @"attributes": @{@"pressure": @1020, @"pressure_unit": @"hPa", @"humidity": @90, @"wind_speed": @12, @"wind_speed_unit": @"km/h"}}];
+    NSDate *target = [NSDate dateWithTimeIntervalSince1970:1000];
+    XCTAssertEqualObjects([HAHistoryManager trendForWeatherAttribute:@"pressure" current:@1022 unit:@"hPa" samples:samples target:target threshold:1], @"↑");
+    XCTAssertEqualObjects([HAHistoryManager trendForWeatherAttribute:@"humidity" current:@87 unit:nil samples:samples target:target threshold:2], @"↓");
+    XCTAssertEqualObjects([HAHistoryManager trendForWeatherAttribute:@"wind_speed" current:@13 unit:@"km/h" samples:samples target:target threshold:2], @"→");
+    XCTAssertNil([HAHistoryManager trendForWeatherAttribute:@"pressure" current:@1022 unit:@"mmHg" samples:samples target:target threshold:1]);
+    XCTAssertNil([HAHistoryManager trendForWeatherAttribute:@"pressure" current:@1022 unit:@"hPa" samples:@[] target:target threshold:1]);
+}
+- (void)testWeatherConfigActualAndCompactDetails {
+    HAEntity *weather = [[HAEntity alloc] initWithDictionary:@{@"entity_id": @"weather.test", @"state": @"cloudy", @"attributes": @{@"temperature": @0, @"temperature_unit": @"°C", @"humidity": @90}}];
+    HALovelaceView *v = [[HALovelaceView alloc] init];
+    v.rawCards = @[@{@"type": @"weather-forecast", @"entity": @"weather.test", @"show_forecast": @NO,
+                    @"actual_temperature": @{@"entity": @"sensor.outside", @"label": @"Факт", @"font_size": @36}, @"detail_labels": @{@"humidity": @"Вл."}, @"detail_single_line": @YES, @"detail_font_size": @12}];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    HAWeatherEntityCell *cell = [[HAWeatherEntityCell alloc] initWithFrame:CGRectMake(0, 0, 300, 200)];
+    [cell configureWithEntity:weather configItem:cfg.items.firstObject];
+    UILabel *details = [cell valueForKey:@"detailsLabel"];
+    XCTAssertEqual(details.numberOfLines, 1);
+    XCTAssertTrue([details.text containsString:@"Вл."]);
+    XCTAssertEqualWithAccuracy(details.font.pointSize, 12, 0.1);
+    NSString *actual = [cell actualTemperatureTextForEntity:[self entity:@"sensor.outside" state:@"1.4" unit:@"°C"] decimals:1];
+    XCTAssertTrue([actual hasSuffix:@"°C"]);
+    XCTAssertTrue([actual containsString:@"1"]);
 }
 
 - (void)testMalformedTable {

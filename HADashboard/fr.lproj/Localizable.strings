@@ -1069,3 +1069,5 @@
 "cell.weather.dew" = "Point de rosée";
 "cell.weather.cloud" = "Nébulosité";
 "cell.weather.forecast_unavailable" = "Prévisions indisponibles";
+
+"cell.weather.actual" = "Mesurée";

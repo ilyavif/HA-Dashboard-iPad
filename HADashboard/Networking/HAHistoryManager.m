@@ -4,6 +4,7 @@
 #import "HAAuthManager.h"
 #import "HADemoDataProvider.h"
 #import "NSMutableURLRequest+HAHelpers.h"
+#import <math.h>
 
 @interface HAHistoryManager ()
 @property (nonatomic, strong) NSCache *cache;
@@ -152,6 +153,97 @@
         ha_dispatchMainCompletion(completion, segments, nil);
     }];
     [task resume];
+}
+
+- (void)fetchWeatherAttributeHistoryForEntityId:(NSString *)entityId
+                                    minutesBack:(NSInteger)minutes
+                                     completion:(void (^)(NSArray *, NSError *))completion {
+    if (!entityId.length || !completion) return;
+    if ([[HAAuthManager sharedManager] isDemoMode]) {
+        ha_dispatchMainCompletion(completion, @[], nil);
+        return;
+    }
+    NSInteger lookback = MAX(1, MIN(1440, minutes));
+    NSDate *now = [NSDate date];
+    NSDate *start = [now dateByAddingTimeInterval:-(lookback * 60 + 120)];
+    // Full states with attributes, including recorder's initial state.
+    NSMutableURLRequest *request = [[self requestForEntityId:entityId startDate:start endDate:now minimal:NO] mutableCopy];
+    if (!request) {
+        ha_dispatchMainCompletion(completion, nil, [self errorWithMessage:@"Not configured"]);
+        return;
+    }
+    NSURLComponents *parts = [NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];
+    NSMutableArray *query = [NSMutableArray array];
+    for (NSURLQueryItem *item in parts.queryItems) if (![item.name isEqualToString:@"no_attributes"]) [query addObject:item];
+    parts.queryItems = query;
+    if (!parts.URL) {
+        ha_dispatchMainCompletion(completion, nil, [self errorWithMessage:@"Invalid history URL"]);
+        return;
+    }
+    request.URL = parts.URL;
+    request.timeoutInterval = 20;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (error || !data || ![response isKindOfClass:[NSHTTPURLResponse class]] || [(NSHTTPURLResponse *)response statusCode] != 200) {
+            ha_dispatchMainCompletion(completion, nil, error ?: [self errorWithMessage:@"Weather history unavailable"]);
+            return;
+        }
+        // Do not keep full recorder entries in the cell.
+        NSArray *samples = [HAHistoryManager parseWeatherAttributeHistoryData:data];
+        ha_dispatchMainCompletion(completion, samples, nil);
+    }];
+    [task resume];
+}
+
++ (NSArray *)parseWeatherAttributeHistoryData:(NSData *)data {
+    if (!data.length) return @[];
+    id response = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![response isKindOfClass:[NSArray class]] || ![response count]) return @[];
+    id states = [response firstObject];
+    if (![states isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray *samples = [NSMutableArray array];
+    for (id raw in states) {
+        if (![raw isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *entry = raw;
+        NSString *stamp = [entry[@"last_updated"] isKindOfClass:[NSString class]] ? entry[@"last_updated"] : ([entry[@"last_changed"] isKindOfClass:[NSString class]] ? entry[@"last_changed"] : nil);
+        NSDate *date = stamp ? [HADateUtils dateFromISO8601String:stamp] : nil;
+        if (!date) continue;
+        NSString *state = [entry[@"state"] isKindOfClass:[NSString class]] ? entry[@"state"] : nil;
+        NSDictionary *attrs = [entry[@"attributes"] isKindOfClass:[NSDictionary class]] && state.length && ![state isEqual:@"unknown"] && ![state isEqual:@"unavailable"] ? entry[@"attributes"] : @{};
+        NSMutableDictionary *values = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"humidity", @"wind_speed", @"pressure", @"wind_speed_unit", @"pressure_unit"]) {
+            id v = attrs[key];
+            if ([v isKindOfClass:[NSNumber class]] || [v isKindOfClass:[NSString class]]) values[key] = v;
+        }
+        [samples addObject:@{@"timestamp": @([date timeIntervalSince1970]), @"attributes": values}];
+    }
+    [samples sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"timestamp"] compare:b[@"timestamp"]];
+    }];
+    return samples;
+}
+
++ (NSString *)trendForWeatherAttribute:(NSString *)attribute
+                                  current:(NSNumber *)current
+                                     unit:(NSString *)unit
+                                  samples:(NSArray *)samples
+                                   target:(NSDate *)target
+                                threshold:(double)threshold {
+    if (![current isKindOfClass:[NSNumber class]] || !isfinite(current.doubleValue) || !target || !isfinite(threshold) || threshold < 0) return nil;
+    // The sample must describe the state at or before the comparison instant.
+    // Do not substitute newer data, or cross an unavailable recorder entry.
+    NSDictionary *point = nil;
+    for (NSDictionary *sample in [samples reverseObjectEnumerator]) {
+        if ([sample[@"timestamp"] doubleValue] <= [target timeIntervalSince1970]) { point = sample; break; }
+    }
+    if (!point) return nil;
+    NSDictionary *attrs = point[@"attributes"];
+    id previous = attrs[attribute];
+    if (![previous isKindOfClass:[NSNumber class]] || !isfinite([previous doubleValue])) return nil;
+    NSString *oldUnit = attrs[[attribute stringByAppendingString:@"_unit"]];
+    if (unit.length && (![oldUnit isKindOfClass:[NSString class]] || ![oldUnit isEqual:unit])) return nil;
+    double delta = current.doubleValue - [previous doubleValue];
+    if (delta == 0 || fabs(delta) < threshold) return @"→";
+    return delta > 0 ? @"↑" : @"↓";
 }
 
 - (void)clearCache {

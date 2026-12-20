@@ -542,6 +542,9 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
 @property (nonatomic, assign) BOOL configured;
 @property (nonatomic, readwrite, assign) CGFloat timeScale;
 @property (nonatomic, assign) CGFloat dateScale;
+@property (nonatomic, assign) CGFloat customTimeSize;
+@property (nonatomic, assign) CGFloat customDateSize;
+@property (nonatomic, copy) NSDictionary *clockAppearance;
 @property (nonatomic, assign) long long lastDateMinute;
 
 @property (nonatomic, readwrite, copy) NSString *renderedTimeText;
@@ -699,6 +702,9 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     NSDictionary *props = configItem.customProperties;
     self.analog = [props[@"clock_style"] isKindOfClass:[NSString class]] && [props[@"clock_style"] isEqualToString:@"analog"];
     self.clockSize = HAClockSizeFromValue(props[@"clock_size"]);
+    self.clockAppearance = props;
+    self.customTimeSize = [props[@"clock_font_size"] isKindOfClass:[NSNumber class]] ? MAX(20, MIN(110, [props[@"clock_font_size"] doubleValue])) : 0;
+    self.customDateSize = [props[@"date_font_size"] isKindOfClass:[NSNumber class]] ? MAX(9, MIN(36, [props[@"date_font_size"] doubleValue])) : 0;
     self.showSeconds = [props[@"show_seconds"] respondsToSelector:@selector(boolValue)] && [props[@"show_seconds"] boolValue];
     self.tickMotion = [props[@"seconds_motion"] isKindOfClass:[NSString class]] && [props[@"seconds_motion"] isEqualToString:@"tick"];
     self.noBackground = [props[@"no_background"] respondsToSelector:@selector(boolValue)] && [props[@"no_background"] boolValue];
@@ -766,7 +772,7 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     // Digital (full HA size; -layoutSubviews scales down if it doesn't fit)
     [self applyDigitalTimeScale:1.0];
     self.dateScale = 1.0;
-    self.dateLabel.font = HAClockDigitalDateFont(size);
+    self.dateLabel.font = self.customDateSize > 0 ? [UIFont systemFontOfSize:self.customDateSize] : HAClockDigitalDateFont(size);
     self.dateLabel.numberOfLines = HAClockLineCount(self.dateParts);
 
     // Analog
@@ -809,12 +815,18 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
 #pragma mark - Theme
 
 - (void)applyClockColors {
-    UIColor *primary = [HATheme primaryTextColor];
+    NSDictionary *props = self.clockAppearance;
+    UIColor *primary = [props[@"clock_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:props[@"clock_color"]] ?: [HATheme primaryTextColor]) : [HATheme primaryTextColor];
+    UIColor *dateColor = [props[@"date_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:props[@"date_color"]] ?: primary) : primary;
+    if (!self.noBackground && [props[@"background_color"] isKindOfClass:[NSString class]]) {
+        UIColor *background = [HATheme colorFromStringOrNil:props[@"background_color"]];
+        if (background) self.contentView.backgroundColor = background;
+    }
     self.titleLabel.textColor = primary;
     self.timeLabel.textColor = primary;
     self.secondsLabel.textColor = primary;
     self.amPmLabel.textColor = primary;
-    self.dateLabel.textColor = primary;
+    self.dateLabel.textColor = dateColor;
     self.analogView.primaryColor = primary;
     self.analogView.secondHandColor = [HATheme destructiveColor];
     [self.analogView setNeedsLayout];
@@ -1012,7 +1024,7 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     BOOL hasSeconds = self.renderedSecondsText != nil;
     BOOL hasAmPm = self.renderedAmPmText != nil;
     CGFloat scale = self.timeScale > 0 ? self.timeScale : 1.0;
-    CGFloat rowHeight = HAClockScaledTimeRowHeight(self.clockSize, scale);
+    CGFloat rowHeight = [self configuredTimeRowHeight:scale];
     CGFloat suffixLine = HAClockDigitalSuffixFontSize(self.clockSize) * scale * 0.9;
 
     CGFloat secondsRow, amPmRow;
@@ -1037,16 +1049,28 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
 
 /// Applies one scale factor to the hh:mm font, the seconds/AM-PM font, their
 /// gap and the row height. 1.0 is HA's full size.
+- (CGFloat)configuredTimeSize {
+    return self.customTimeSize > 0 ? self.customTimeSize : HAClockDigitalTimeFontSize(self.clockSize);
+}
+
+- (CGFloat)configuredDateSize {
+    return self.customDateSize > 0 ? self.customDateSize : HAClockDigitalDateFontSize(self.clockSize);
+}
+
+- (CGFloat)configuredTimeRowHeight:(CGFloat)scale {
+    return self.customTimeSize > 0 ? ceil(self.customTimeSize * 0.8 * scale) : HAClockScaledTimeRowHeight(self.clockSize, scale);
+}
+
 - (void)applyDigitalTimeScale:(CGFloat)scale {
     self.timeScale = scale;
     HAClockSize size = self.clockSize;
-    self.timeLabel.font = [UIFont monospacedDigitSystemFontOfSize:HAClockDigitalTimeFontSize(size) * scale
+    self.timeLabel.font = [UIFont monospacedDigitSystemFontOfSize:[self configuredTimeSize] * scale
                                                            weight:UIFontWeightMedium];
     UIFont *suffixFont = [UIFont monospacedDigitSystemFontOfSize:HAClockDigitalSuffixFontSize(size) * scale
                                                           weight:UIFontWeightMedium];
     self.secondsLabel.font = suffixFont;
     self.amPmLabel.font = suffixFont;
-    self.timeRowHeightConstraint.constant = HAClockScaledTimeRowHeight(size, scale);
+    self.timeRowHeightConstraint.constant = [self configuredTimeRowHeight:scale];
     [self updateSuffixLayout];
 }
 
@@ -1058,7 +1082,7 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     if (self.timeLabel.attributedText.length > 0) {
         NSMutableAttributedString *time = [self.timeLabel.attributedText mutableCopy];
         [time addAttribute:NSFontAttributeName
-                     value:[UIFont monospacedDigitSystemFontOfSize:HAClockDigitalTimeFontSize(size) * scale weight:UIFontWeightMedium]
+                     value:[UIFont monospacedDigitSystemFontOfSize:[self configuredTimeSize] * scale weight:UIFontWeightMedium]
                      range:NSMakeRange(0, time.length)];
         width = ceil([time boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
                                         options:NSStringDrawingUsesLineFragmentOrigin
@@ -1076,7 +1100,7 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
 
 /// Widest line of the date at `scale` × HA's date font size.
 - (CGFloat)digitalDateWidthAtScale:(CGFloat)scale {
-    UIFont *font = [UIFont systemFontOfSize:HAClockDigitalDateFontSize(self.clockSize) * scale];
+    UIFont *font = [UIFont systemFontOfSize:[self configuredDateSize] * scale];
     CGFloat width = 0;
     for (NSString *line in [self.renderedDateText componentsSeparatedByString:@"\n"]) {
         width = MAX(width, ceil([line sizeWithAttributes:@{NSFontAttributeName: font}].width));
@@ -1124,7 +1148,7 @@ static CGFloat HAClockFitScale(CGFloat available, CGFloat (^widthAtScale)(CGFloa
     }
     if (fabs(dateScale - self.dateScale) >= 0.001) {
         self.dateScale = dateScale;
-        self.dateLabel.font = [UIFont systemFontOfSize:HAClockDigitalDateFontSize(self.clockSize) * dateScale];
+        self.dateLabel.font = [UIFont systemFontOfSize:[self configuredDateSize] * dateScale];
         changed = YES;
     }
     NSInteger lines = wrapDate ? 0 : (NSInteger)HAClockLineCount(self.dateParts);

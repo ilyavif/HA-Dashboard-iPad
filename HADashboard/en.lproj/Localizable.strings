@@ -1097,3 +1097,5 @@
 "cell.weather.dew" = "Dew point";
 "cell.weather.cloud" = "Cloud cover";
 "cell.weather.forecast_unavailable" = "Forecast unavailable";
+
+"cell.weather.actual" = "Actual";

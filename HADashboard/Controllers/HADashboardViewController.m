@@ -1514,6 +1514,17 @@ static inline NSString *HANormalizeState(id val) {
                 [map[item.entityId] addObject:ip];
             }
 
+            // Weather cards also depend on a separate physical temperature
+            // sensor and an optional different forecast provider.
+            if ([item.cardType isEqualToString:@"weather-forecast"] || item.customProperties[@"actual_temperature"] || item.customProperties[@"forecast_entity"]) {
+                NSDictionary *actual = [item.customProperties[@"actual_temperature"] isKindOfClass:[NSDictionary class]] ? item.customProperties[@"actual_temperature"] : @{};
+                for (id raw in @[actual[@"entity"] ?: @"", item.customProperties[@"forecast_entity"] ?: @""]) {
+                    if (![raw isKindOfClass:[NSString class]] || ![raw length]) continue;
+                    if (!map[raw]) map[raw] = [NSMutableArray array];
+                    if (![map[raw] containsObject:ip]) [map[raw] addObject:ip];
+                }
+            }
+
             // Map entity IDs from the item's nested entitiesSection
             // (entities cards, badges, graphs store child IDs here)
             HADashboardConfigSection *entSection = item.entitiesSection;

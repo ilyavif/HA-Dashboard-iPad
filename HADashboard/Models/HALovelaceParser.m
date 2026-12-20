@@ -366,7 +366,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                     item.cardType = (cs.items.count > 0) ? cs.items.firstObject.cardType : @"entities";
                     // Inherit columnSpan from the original card item
                     item.columnSpan = (cs.items.count > 0) ? cs.items.firstObject.columnSpan : 12;
-                    item.rowSpan = [effectiveCardType isEqualToString:@"ipad-table"] ? cs.items.firstObject.rowSpan : 1;
+                    item.rowSpan = [effectiveCardType isEqualToString:@"ipad-table"] ? cs.items.firstObject.rowSpan : ([effectiveCardType isEqualToString:@"graph"] ? MAX(1, cs.items.firstObject.rowSpan) : 1);
                     item.entitiesSection = cs;
                     if (cs.items.count > 0) {
                         item.visibilityConditions = cs.items.firstObject.visibilityConditions;
@@ -1230,10 +1230,12 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
-        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size"]) {
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset"]) {
             if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
         }
-        if ([card[@"value_alignment"] isKindOfClass:[NSString class]]) graphProps[@"value_alignment"] = card[@"value_alignment"];
+        for (NSString *key in @[@"value_alignment", @"value_color", @"unit_color", @"stats_color", @"background_color"]) {
+            if ([card[key] isKindOfClass:[NSString class]]) graphProps[key] = card[key];
+        }
         if ([card[@"show"] isKindOfClass:[NSDictionary class]]) {
             graphProps[@"show"] = card[@"show"];
         }
@@ -1286,10 +1288,12 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
-        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size"]) {
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset"]) {
             if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
         }
-        if ([card[@"value_alignment"] isKindOfClass:[NSString class]]) graphProps[@"value_alignment"] = card[@"value_alignment"];
+        for (NSString *key in @[@"value_alignment", @"value_color", @"unit_color", @"stats_color", @"background_color"]) {
+            if ([card[key] isKindOfClass:[NSString class]]) graphProps[key] = card[key];
+        }
         // hours_to_show determines the time window (default 24)
         NSNumber *hours = card[@"hours_to_show"];
         if ([hours isKindOfClass:[NSNumber class]]) {
@@ -1590,6 +1594,15 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
             if ([card[@"icon"] isKindOfClass:[NSString class]]) props[@"icon"] = card[@"icon"];
             // Card-level color override
             if ([card[@"color"] isKindOfClass:[NSString class]]) props[@"color"] = card[@"color"];
+            for (NSString *key in @[@"name_font_size", @"state_font_size", @"icon_size"]) {
+                if ([card[key] isKindOfClass:[NSNumber class]]) props[key] = card[key];
+            }
+            for (NSString *key in @[@"background_color", @"name_color", @"state_color", @"icon_color"]) {
+                if ([card[key] isKindOfClass:[NSString class]]) props[key] = card[key];
+            }
+            for (NSString *key in @[@"state_labels", @"state_colors"]) {
+                if ([card[key] isKindOfClass:[NSDictionary class]]) props[key] = card[key];
+            }
             // Button/tile card visibility flags — always set if present in card config.
             // JSON false → @NO (a valid NSNumber, not nil).
             for (NSString *visKey in @[@"show_name", @"show_state", @"show_icon", @"hide_state",
@@ -1640,13 +1653,16 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                 if ([card[@"forecast_slots"] isKindOfClass:[NSNumber class]]) props[@"forecast_slots"] = card[@"forecast_slots"];
                 if ([card[@"secondary_info_attribute"] isKindOfClass:[NSString class]]) props[@"secondary_info_attribute"] = card[@"secondary_info_attribute"];
                 if ([card[@"round_temperature"] isKindOfClass:[NSNumber class]]) props[@"round_temperature"] = card[@"round_temperature"];
-                for (NSString *key in @[@"forecast_entity", @"forecast_layout", @"time_zone"]) {
+                for (NSString *key in @[@"forecast_entity", @"forecast_layout", @"time_zone", @"detail_separator", @"detail_color", @"background_color"]) {
                     if ([card[key] isKindOfClass:[NSString class]]) props[key] = card[key];
                 }
-                for (NSString *key in @[@"temperature_font_size", @"forecast_icon_size", @"forecast_font_size"]) {
+                for (NSString *key in @[@"temperature_font_size", @"forecast_icon_size", @"forecast_font_size", @"detail_font_size", @"detail_single_line", @"show_wind_direction"]) {
                     if ([card[key] isKindOfClass:[NSNumber class]]) props[key] = card[key];
                 }
                 if ([card[@"detail_attributes"] isKindOfClass:[NSArray class]]) props[@"detail_attributes"] = card[@"detail_attributes"];
+                for (NSString *key in @[@"actual_temperature", @"detail_labels", @"detail_trends"]) {
+                    if ([card[key] isKindOfClass:[NSDictionary class]]) props[key] = card[key];
+                }
             }
 
             // Calendar card: extract initial_view configuration
@@ -1964,10 +1980,10 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
              sections:(NSMutableArray<HADashboardConfigSection *> *)sections
              allItems:(NSMutableArray<HADashboardConfigItem *> *)allItems {
     NSMutableDictionary *props = [NSMutableDictionary dictionary];
-    for (NSString *key in @[@"clock_style", @"clock_size", @"seconds_motion", @"time_zone", @"ticks", @"face_style"]) {
+    for (NSString *key in @[@"clock_style", @"clock_size", @"seconds_motion", @"time_zone", @"ticks", @"face_style", @"clock_color", @"date_color", @"background_color"]) {
         if ([card[key] isKindOfClass:[NSString class]]) props[key] = card[key];
     }
-    for (NSString *key in @[@"show_seconds", @"no_background", @"border"]) {
+    for (NSString *key in @[@"show_seconds", @"no_background", @"border", @"clock_font_size", @"date_font_size"]) {
         if ([card[key] isKindOfClass:[NSNumber class]]) props[key] = card[key];
     }
     // TimeFormat is "language" | "system" | "12" | "24"; YAML may hand us 12/24 as numbers.

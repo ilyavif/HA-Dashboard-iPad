@@ -294,6 +294,22 @@ static UIColor *HAEntitylessButtonIconColor(NSDictionary *props) {
         [self applyVerticalMode:NO];
     }
 
+    NSDictionary *appearance = configItem.customProperties;
+    CGFloat nameSize = [appearance[@"name_font_size"] isKindOfClass:[NSNumber class]] ? MAX(9, MIN(26, [appearance[@"name_font_size"] doubleValue])) : (compact ? 12 : 13);
+    CGFloat stateSize = [appearance[@"state_font_size"] isKindOfClass:[NSNumber class]] ? MAX(8, MIN(22, [appearance[@"state_font_size"] doubleValue])) : 11;
+    self.tileNameLabel.font = [UIFont systemFontOfSize:nameSize weight:UIFontWeightMedium];
+    self.tileStateLabel.font = [UIFont systemFontOfSize:stateSize weight:UIFontWeightRegular];
+    self.tileNameLabel.adjustsFontSizeToFitWidth = self.tileNameLabel.numberOfLines == 1;
+    self.tileNameLabel.minimumScaleFactor = 0.55;
+    self.tileStateLabel.adjustsFontSizeToFitWidth = YES;
+    self.tileStateLabel.minimumScaleFactor = 0.55;
+    if ([appearance[@"icon_size"] isKindOfClass:[NSNumber class]]) {
+        CGFloat size = MAX(12, MIN(40, [appearance[@"icon_size"] doubleValue]));
+        self.tileIconLabel.font = [HAIconMapper mdiFontOfSize:size];
+        self.scalesButtonIcon = NO;
+    } else {
+        self.tileIconLabel.font = [HAIconMapper mdiFontOfSize:28];
+    }
     // Apply icon_height from card config (e.g. "36px") — parse numeric value
     NSString *iconHeightStr = configItem.customProperties[@"icon_height"];
     if (iconHeightStr.length > 0) {
@@ -405,6 +421,9 @@ static UIColor *HAEntitylessButtonIconColor(NSDictionary *props) {
     // state sits centred on the icon. Compact/vertical stacks collapse the
     // hidden name themselves; the normal layout needs the state re-anchored.
     BOOL nameBlank = [props[@"name_blank"] boolValue];
+    NSDictionary *stateLabels = [appearance[@"state_labels"] isKindOfClass:[NSDictionary class]] ? appearance[@"state_labels"] : @{};
+    id customState = stateLabels[entity.state ?: @""] ?: stateLabels[entity.state.lowercaseString ?: @""];
+    if ([customState isKindOfClass:[NSString class]] && entity.isAvailable) displayState = customState;
     self.tileStateLabel.text = showState ? displayState : nil;
     self.tileStateLabel.hidden = !showState;
     self.tileNameLabel.hidden = !showName || nameBlank;
@@ -475,7 +494,9 @@ static UIColor *HAEntitylessButtonIconColor(NSDictionary *props) {
     // Color: domain+state-aware icon color from centralized helper
     UIColor *iconColor = entityless ? HAEntitylessButtonIconColor(configItem.customProperties)
                                     : [HAEntityDisplayHelper iconColorForEntity:entity];
+    if ([appearance[@"icon_color"] isKindOfClass:[NSString class]]) iconColor = [HATheme colorFromStringOrNil:appearance[@"icon_color"]] ?: iconColor;
     self.tileIconLabel.textColor = iconColor;
+    self.tileNameLabel.textColor = [appearance[@"name_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:appearance[@"name_color"]] ?: [HATheme primaryTextColor]) : [HATheme primaryTextColor];
     // State label matches icon color when entity is active, secondary otherwise
     BOOL isActive = [entity isOn] ||
                     [entity.state isEqualToString:@"open"] ||
@@ -485,7 +506,10 @@ static UIColor *HAEntitylessButtonIconColor(NSDictionary *props) {
                     [entity.state hasPrefix:@"armed"];
     self.tileStateLabel.textColor = isActive ? iconColor : [HATheme secondaryTextColor];
 
-    self.contentView.backgroundColor = [HATheme cellBackgroundColor];
+    NSDictionary *stateColors = [appearance[@"state_colors"] isKindOfClass:[NSDictionary class]] ? appearance[@"state_colors"] : @{};
+    id stateColor = stateColors[entity.state ?: @""] ?: stateColors[entity.state.lowercaseString ?: @""] ?: appearance[@"state_color"];
+    if ([stateColor isKindOfClass:[NSString class]]) self.tileStateLabel.textColor = [HATheme colorFromStringOrNil:stateColor] ?: self.tileStateLabel.textColor;
+    self.contentView.backgroundColor = [appearance[@"background_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:appearance[@"background_color"]] ?: [HATheme cellBackgroundColor]) : [HATheme cellBackgroundColor];
 
     // --- Tile Features ---
     // Clear previous feature views

@@ -1,9 +1,9 @@
-name: Build iPad Test 361
+name: Build iPad Test 362
 
 on:
   push:
     branches:
-      - build-361
+      - build-362
 
 permissions:
   contents: read
@@ -128,7 +128,7 @@ jobs:
             IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             PRODUCT_BUNDLE_IDENTIFIER=com.hadashboard.ipadtest \
             MARKETING_VERSION=1.3.1 \
-            CURRENT_PROJECT_VERSION=361 \
+            CURRENT_PROJECT_VERSION=362 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -249,7 +249,7 @@ jobs:
           echo "Executable minimum iOS: $MINIMUM"
           test "$MINIMUM" = "9.0"
 
-          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "361"
+          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "362"
           test "$(plutil -extract CFBundleShortVersionString raw "$PLIST")" = "1.3.1"
           test "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = "com.hadashboard.ipadtest"
           test "$(plutil -extract MinimumOSVersion raw "$PLIST")" = "9.0"
@@ -264,20 +264,20 @@ jobs:
           test -f "$APP/PrivacyInfo.xcprivacy"
 
           cd build/package
-          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-361.ipa
+          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-362.ipa
           cd ..
 
-          python3 ../scripts/verify_ipad_test_ipa.py HADashboard-iPad-Test-361.ipa
-          shasum -a 256 HADashboard-iPad-Test-361.ipa > HADashboard-iPad-Test-361.sha256
-          git diff --binary b543484b00dd10b0d0a5c6299334a67aa795792e HEAD > build-361.patch
+          python3 ../scripts/verify_ipad_test_ipa.py HADashboard-iPad-Test-362.ipa
+          shasum -a 256 HADashboard-iPad-Test-362.ipa > HADashboard-iPad-Test-362.sha256
+          git diff --binary 7430167861255d2ceb7dad14b350f07caeb0005a HEAD > build-362.patch
 
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HADashboard-iPad-Test-361
+          name: HADashboard-iPad-Test-362
           path: |
-            build/HADashboard-iPad-Test-361.ipa
-            build/HADashboard-iPad-Test-361.sha256
-            build/build-361.patch
+            build/HADashboard-iPad-Test-362.ipa
+            build/HADashboard-iPad-Test-362.sha256
+            build/build-362.patch
           retention-days: 7
           if-no-files-found: error

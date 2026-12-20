@@ -34,6 +34,19 @@
                          endDate:(NSDate *)endDate
                       completion:(void (^)(NSArray *segments, NSError *error))completion;
 
+/// Full attribute snapshots for a weather entity from the recorder.
+- (void)fetchWeatherAttributeHistoryForEntityId:(NSString *)entityId
+                                    minutesBack:(NSInteger)minutes
+                                     completion:(void (^)(NSArray *samples, NSError *error))completion;
+/// Parse recorder JSON and compare an attribute with the state at/before the target.
++ (NSArray *)parseWeatherAttributeHistoryData:(NSData *)data;
++ (NSString *)trendForWeatherAttribute:(NSString *)attribute
+                                  current:(NSNumber *)current
+                                     unit:(NSString *)unit
+                                  samples:(NSArray *)samples
+                                   target:(NSDate *)target
+                                threshold:(double)threshold;
+
 /// Clear all cached history data.
 - (void)clearCache;
 

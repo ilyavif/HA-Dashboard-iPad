@@ -8,6 +8,7 @@
 #import "HAConnectionManager.h"
 #import "HAWeatherHelper.h"
 #import "HAEntityDisplayHelper.h"
+#import "HAHistoryManager.h"
 
 /// Height for the top section: name + condition symbol + temp + details
 static const CGFloat kTopContentHeight = 90.0;
@@ -83,6 +84,18 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 @property (nonatomic, strong) UILabel *conditionSymbol;
 @property (nonatomic, strong) UILabel *tempLabel;
 @property (nonatomic, strong) UILabel *detailsLabel;
+@property (nonatomic, strong) UILabel *actualTitleLabel;
+@property (nonatomic, strong) UILabel *actualValueLabel;
+@property (nonatomic, strong) NSLayoutConstraint *tempTrailingWithActual;
+@property (nonatomic, strong) NSLayoutConstraint *tempTrailingWithoutActual;
+@property (nonatomic, copy) NSDictionary *detailLabels;
+@property (nonatomic, copy) NSDictionary *detailTrends;
+@property (nonatomic, copy) NSString *detailSeparator;
+@property (nonatomic, assign) BOOL showWindDirection;
+@property (nonatomic, copy) NSArray *trendSamples;
+@property (nonatomic, copy) NSString *trendRequestKey;
+@property (nonatomic, strong) NSDate *trendRequestDate;
+@property (nonatomic, assign) BOOL trendInFlight;
 @property (nonatomic, strong) UIView *forecastContainer;
 // Exactly one of these two is active at a time (toggled in
 // -configureWithEntity:configItem:), never both — see the comment on
@@ -152,6 +165,21 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     self.tempLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.contentView addSubview:self.tempLabel];
 
+    self.actualTitleLabel = [[UILabel alloc] init];
+    self.actualTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.actualTitleLabel.textAlignment = NSTextAlignmentRight;
+    self.actualTitleLabel.adjustsFontSizeToFitWidth = YES;
+    self.actualTitleLabel.minimumScaleFactor = 0.6;
+    self.actualTitleLabel.hidden = YES;
+    [self.contentView addSubview:self.actualTitleLabel];
+    self.actualValueLabel = [[UILabel alloc] init];
+    self.actualValueLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.actualValueLabel.textAlignment = NSTextAlignmentRight;
+    self.actualValueLabel.adjustsFontSizeToFitWidth = YES;
+    self.actualValueLabel.minimumScaleFactor = 0.5;
+    self.actualValueLabel.hidden = YES;
+    [self.contentView addSubview:self.actualValueLabel];
+
     // Details: humidity, wind, pressure
     self.detailsLabel = [[UILabel alloc] init];
     self.detailsLabel.font = [UIFont systemFontOfSize:11];
@@ -187,6 +215,20 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     [NSLayoutConstraint activateConstraints:@[
         [self.tempLabel.leadingAnchor constraintEqualToAnchor:self.conditionSymbol.trailingAnchor constant:8],
         [self.tempLabel.centerYAnchor constraintEqualToAnchor:self.conditionSymbol.centerYAnchor],
+    ]];
+
+    self.tempLabel.adjustsFontSizeToFitWidth = YES;
+    self.tempLabel.minimumScaleFactor = 0.5;
+    self.tempTrailingWithActual = [self.tempLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.actualValueLabel.leadingAnchor constant:-6];
+    self.tempTrailingWithoutActual = [self.tempLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-padding];
+    self.tempTrailingWithoutActual.active = YES;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.actualTitleLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-padding],
+        [self.actualTitleLabel.topAnchor constraintEqualToAnchor:self.nameLabel.topAnchor],
+        [self.actualTitleLabel.widthAnchor constraintLessThanOrEqualToAnchor:self.contentView.widthAnchor multiplier:0.44],
+        [self.actualValueLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-padding],
+        [self.actualValueLabel.centerYAnchor constraintEqualToAnchor:self.conditionSymbol.centerYAnchor],
+        [self.actualValueLabel.widthAnchor constraintLessThanOrEqualToAnchor:self.contentView.widthAnchor multiplier:0.45],
     ]];
 
     // Details: below condition symbol, single line
@@ -238,6 +280,17 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     self.forecastTimeZone = [props[@"time_zone"] isKindOfClass:[NSString class]] ? [NSTimeZone timeZoneWithName:props[@"time_zone"]] : nil;
     self.detailAttributes = [props[@"detail_attributes"] isKindOfClass:[NSArray class]] ? props[@"detail_attributes"] : @[@"humidity", @"wind_speed", @"pressure"];
     self.forecastType = [props[@"forecast_type"] isKindOfClass:[NSString class]] ? props[@"forecast_type"] : nil;
+    self.detailLabels = [props[@"detail_labels"] isKindOfClass:[NSDictionary class]] ? props[@"detail_labels"] : @{};
+    self.detailTrends = [props[@"detail_trends"] isKindOfClass:[NSDictionary class]] ? props[@"detail_trends"] : @{};
+    self.detailSeparator = [props[@"detail_separator"] isKindOfClass:[NSString class]] ? props[@"detail_separator"] : @"  ·  ";
+    self.showWindDirection = ![props[@"show_wind_direction"] isKindOfClass:[NSNumber class]] || [props[@"show_wind_direction"] boolValue];
+    BOOL singleLine = [props[@"detail_single_line"] boolValue];
+    self.detailsLabel.numberOfLines = singleLine ? 1 : 2;
+    self.detailsLabel.adjustsFontSizeToFitWidth = singleLine;
+    self.detailsLabel.minimumScaleFactor = 0.5;
+    self.detailsLabel.lineBreakMode = singleLine ? NSLineBreakByClipping : NSLineBreakByWordWrapping;
+    self.detailsLabel.font = [UIFont systemFontOfSize:HAWeatherFont(props[@"detail_font_size"], 11, 9, 20)];
+    self.detailsLabel.textColor = [props[@"detail_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:props[@"detail_color"]] ?: [HATheme secondaryTextColor]) : [HATheme secondaryTextColor];
     self.secondaryInfoAttribute = [props[@"secondary_info_attribute"] isKindOfClass:[NSString class]] ? props[@"secondary_info_attribute"] : nil;
     NSNumber *roundTemperatureNum = props[@"round_temperature"];
     // Default true: the cell has always rendered whole-degree temperatures;
@@ -271,17 +324,10 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
         self.tempLabel.text = HALocalizedString(@"cell.weather.no_value", @"Temperature label fallback in the weather cell, shown when no temperature is available.");
     }
 
-    // Build details string. When secondary_info_attribute is configured,
-    // HA shows only that single attribute next to the temperature instead of
-    // this cell's default "show everything available" summary line.
-    NSArray<NSString *> *details;
-    if (self.secondaryInfoAttribute.length > 0) {
-        NSString *single = [self detailStringForAttribute:self.secondaryInfoAttribute entity:entity];
-        details = single ? @[single] : @[];
-    } else {
-        details = [self defaultDetailStringsForEntity:entity];
-    }
-    self.detailsLabel.text = [details componentsJoinedByString:@"  ·  "];
+    [self configureActualTemperature:props[@"actual_temperature"] showCurrent:showCurrent];
+    if (showCurrent && entity.isAvailable) [self refreshWeatherTrends:entity];
+    else { self.trendRequestKey = nil; self.trendSamples = nil; self.trendRequestDate = nil; self.trendInFlight = NO; }
+    [self updateWeatherDetails:entity];
 
     // Background tint based on condition
     if ([condition isEqualToString:@"sunny"] || [condition isEqualToString:@"clear-night"]) {
@@ -294,10 +340,119 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
         self.contentView.backgroundColor = [HATheme cellBackgroundColor];
     }
 
+    if ([props[@"background_color"] isKindOfClass:[NSString class]]) {
+        UIColor *background = [HATheme colorFromStringOrNil:props[@"background_color"]];
+        if (background) self.contentView.backgroundColor = background;
+    }
+
     // Fetch and render forecast (skipped entirely when show_forecast: false)
     if (entity && showForecast) {
         [self fetchForecastForEntity:entity];
     }
+}
+
+#pragma mark - Actual measurement and trends
+
+- (NSString *)actualTemperatureTextForEntity:(HAEntity *)entity decimals:(NSInteger)decimals {
+    if (!entity.isAvailable || ![HAEntityDisplayHelper isNumericString:entity.state] || !isfinite(entity.state.doubleValue)) return @"—";
+    NSString *number = [HAEntityDisplayHelper formattedNumberString:entity.state.doubleValue decimals:MAX(0, MIN(3, decimals))];
+    return [NSString stringWithFormat:@"%@%@", number, entity.unitOfMeasurement ?: @""];
+}
+
+- (void)configureActualTemperature:(id)raw showCurrent:(BOOL)showCurrent {
+    NSDictionary *config = [raw isKindOfClass:[NSDictionary class]] ? raw : @{};
+    NSString *entityId = [config[@"entity"] isKindOfClass:[NSString class]] ? config[@"entity"] : nil;
+    BOOL show = showCurrent && entityId.length > 0;
+    self.actualTitleLabel.hidden = !show;
+    self.actualValueLabel.hidden = !show;
+    self.tempTrailingWithActual.active = NO;
+    self.tempTrailingWithoutActual.active = !show;
+    self.tempTrailingWithActual.active = show;
+    if (!show) return;
+    self.actualTitleLabel.text = [config[@"label"] isKindOfClass:[NSString class]] ? config[@"label"] : HALocalizedString(@"cell.weather.actual", @"Actual measured temperature label");
+    self.actualTitleLabel.font = [UIFont systemFontOfSize:HAWeatherFont(config[@"label_font_size"], 12, 9, 22)];
+    self.actualTitleLabel.textColor = [HATheme secondaryTextColor];
+    self.actualValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:HAWeatherFont(config[@"font_size"], 32, 14, 46) weight:UIFontWeightMedium];
+    self.actualValueLabel.textColor = [config[@"color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:config[@"color"]] ?: [HATheme primaryTextColor]) : [HATheme primaryTextColor];
+    HAEntity *sensor = [[HAConnectionManager sharedManager] entityForId:entityId];
+    NSInteger decimals = [config[@"decimals"] isKindOfClass:[NSNumber class]] ? [config[@"decimals"] integerValue] : 1;
+    self.actualValueLabel.text = [self actualTemperatureTextForEntity:sensor decimals:decimals];
+}
+
+- (NSDictionary *)trendConfigForAttribute:(NSString *)attribute {
+    id raw = self.detailTrends[attribute];
+    if (![raw isKindOfClass:[NSDictionary class]]) return nil;
+    if ([raw[@"enabled"] isKindOfClass:[NSNumber class]] && ![raw[@"enabled"] boolValue]) return nil;
+    return raw;
+}
+
+- (NSInteger)trendMinutesForConfig:(NSDictionary *)config attribute:(NSString *)attribute {
+    NSInteger fallback = [attribute isEqual:@"pressure"] ? 180 : 60;
+    NSInteger minutes = [config[@"minutes"] isKindOfClass:[NSNumber class]] ? [config[@"minutes"] integerValue] : fallback;
+    return MAX(1, MIN(1440, minutes));
+}
+
+- (NSString *)trendForAttribute:(NSString *)attribute entity:(HAEntity *)entity {
+    NSDictionary *config = [self trendConfigForAttribute:attribute];
+    if (!config || !entity.isAvailable || !self.trendSamples.count) return nil;
+    NSNumber *current = HAAttrNumber(entity.attributes, attribute);
+    id rawUnit = entity.attributes[[attribute stringByAppendingString:@"_unit"]];
+    NSString *unit = [rawUnit isKindOfClass:[NSString class]] ? rawUnit : nil;
+    double threshold = [config[@"threshold"] isKindOfClass:[NSNumber class]] ? MAX(0, [config[@"threshold"] doubleValue]) : ([attribute isEqual:@"pressure"] ? 1 : 2);
+    NSDate *target = [NSDate dateWithTimeIntervalSinceNow:-60 * [self trendMinutesForConfig:config attribute:attribute]];
+    return [HAHistoryManager trendForWeatherAttribute:attribute current:current unit:unit samples:self.trendSamples target:target threshold:threshold];
+}
+
+- (void)refreshWeatherTrends:(HAEntity *)entity {
+    NSInteger minutes = 0;
+    for (NSString *key in @[@"humidity", @"wind_speed", @"pressure"]) {
+        NSDictionary *config = [self trendConfigForAttribute:key];
+        if (config) minutes = MAX(minutes, [self trendMinutesForConfig:config attribute:key]);
+    }
+    NSString *key = minutes > 0 && entity.entityId.length ? [NSString stringWithFormat:@"%@|%ld", entity.entityId, (long)minutes] : nil;
+    if (![self.trendRequestKey isEqualToString:key]) {
+        self.trendRequestKey = key;
+        self.trendSamples = nil;
+        self.trendRequestDate = nil;
+        self.trendInFlight = NO;
+    }
+    if (!key || self.trendInFlight || (self.trendRequestDate && -[self.trendRequestDate timeIntervalSinceNow] < 300)) return;
+    self.trendRequestDate = [NSDate date];
+    NSDate *requestDate = self.trendRequestDate;
+    self.trendInFlight = YES;
+    __weak typeof(self) weakSelf = self;
+    [[HAHistoryManager sharedManager] fetchWeatherAttributeHistoryForEntityId:entity.entityId minutesBack:minutes completion:^(NSArray *samples, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || ![strongSelf.trendRequestKey isEqualToString:key] || strongSelf.trendRequestDate != requestDate) return;
+        strongSelf.trendInFlight = NO;
+        strongSelf.trendSamples = error ? nil : samples;
+        [strongSelf updateWeatherDetails:strongSelf.entity];
+    }];
+}
+
+- (NSString *)detailWithStyle:(NSString *)attribute entity:(HAEntity *)entity {
+    NSString *value = [self detailStringForAttribute:attribute entity:entity];
+    if (!value) return nil;
+    NSString *label = [self.detailLabels[attribute] isKindOfClass:[NSString class]] ? self.detailLabels[attribute] : nil;
+    NSRange colon = [value rangeOfString:@": "];
+    if (label && colon.location != NSNotFound) {
+        NSString *suffix = [value substringFromIndex:NSMaxRange(colon)];
+        value = label.length ? [NSString stringWithFormat:@"%@ %@", label, suffix] : suffix;
+    }
+    NSString *trend = [self trendForAttribute:attribute entity:entity];
+    if (trend.length) value = [NSString stringWithFormat:@"%@ %@", value, trend];
+    return value;
+}
+
+- (void)updateWeatherDetails:(HAEntity *)entity {
+    NSArray *details;
+    if (self.secondaryInfoAttribute.length > 0) {
+        NSString *single = [self detailWithStyle:self.secondaryInfoAttribute entity:entity];
+        details = single ? @[single] : @[];
+    } else {
+        details = [self defaultDetailStringsForEntity:entity];
+    }
+    self.detailsLabel.text = [details componentsJoinedByString:self.detailSeparator ?: @"  ·  "];
 }
 
 #pragma mark - Detail Attribute Formatting
@@ -319,7 +474,7 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     if ([attribute isEqualToString:@"wind_speed"]) {
         NSNumber *wind = [entity weatherWindSpeed];
         if (!wind) return nil;
-        NSString *bearing = HAWeatherBearing([entity weatherWindBearing]);
+        NSString *bearing = self.showWindDirection ? HAWeatherBearing([entity weatherWindBearing]) : nil;
         NSString *value = [NSString stringWithFormat:@"%@: %.0f%@", HALocalizedString(@"cell.weather.wind", @"Wind label"), wind.doubleValue, HAWeatherUnit(entity.attributes[@"wind_speed_unit"])];
         return bearing.length ? [NSString stringWithFormat:@"%@ %@", value, bearing] : value;
     }
@@ -354,7 +509,7 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     NSMutableArray *details = [NSMutableArray array];
     for (id attribute in self.detailAttributes) {
         if (![attribute isKindOfClass:[NSString class]]) continue;
-        NSString *value = [self detailStringForAttribute:attribute entity:entity];
+        NSString *value = [self detailWithStyle:attribute entity:entity];
         if (value) [details addObject:value];
     }
     return details;
@@ -475,6 +630,16 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     self.forecastSectionEnabled = NO;
     self.forecastType = nil;
     self.secondaryInfoAttribute = nil;
+    self.actualTitleLabel.hidden = YES;
+    self.actualValueLabel.hidden = YES;
+    self.actualTitleLabel.text = nil;
+    self.actualValueLabel.text = nil;
+    self.tempTrailingWithActual.active = NO;
+    self.tempTrailingWithoutActual.active = YES;
+    self.trendSamples = nil;
+    self.trendRequestDate = nil;
+    self.trendRequestKey = nil;
+    self.trendInFlight = NO;
     self.forecastRequestKey = nil;
     self.forecastRequestDate = nil;
     self.cachedForecast = nil;
