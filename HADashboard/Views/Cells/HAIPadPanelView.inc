@@ -1,0 +1,437 @@
+// Native, YAML-driven panel blocks. Included by HAIPadTableCell.m.
+#import "HAConnectionManager.h"
+#import "HAHistoryManager.h"
+#import "HAGraphView.h"
+#import <math.h>
+
+static NSString *PString(id v) { return [v isKindOfClass:[NSString class]] ? v : nil; }
+static NSDictionary *PDict(id v) { return [v isKindOfClass:[NSDictionary class]] ? v : @{}; }
+static NSArray *PArray(id v) { return [v isKindOfClass:[NSArray class]] ? v : @[]; }
+static NSNumber *PNumber(id v) {
+    if ([v isKindOfClass:[NSNumber class]]) return isfinite([v doubleValue]) ? v : nil;
+    if (![v isKindOfClass:[NSString class]]) return nil;
+    NSScanner *s = [NSScanner scannerWithString:v]; double n = 0;
+    return [s scanDouble:&n] && s.isAtEnd && isfinite(n) ? @(n) : nil;
+}
+static CGFloat PSize(NSDictionary *d, NSString *k, CGFloat def, CGFloat lo, CGFloat hi) {
+    NSNumber *n = PNumber(d[k]); return n ? MAX(lo, MIN(hi, n.doubleValue)) : def;
+}
+static UIColor *PColor(NSDictionary *d, NSString *k, UIColor *fallback) { return Color(PString(d[k]), fallback); }
+static UIColor *PGreen(void) { return Color(@"#86EFAC", [UIColor greenColor]); }
+static UIColor *PAmber(void) { return Color(@"#FBBF24", [UIColor orangeColor]); }
+static NSString *PFormat(NSNumber *n, NSInteger decimals, NSString *unit) {
+    if (!n) return @"—";
+    NSNumberFormatter *f = [[NSNumberFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"ru_RU"];
+    f.numberStyle = NSNumberFormatterDecimalStyle;
+    f.minimumFractionDigits = f.maximumFractionDigits = MAX(0, MIN(3, decimals));
+    f.usesGroupingSeparator = NO;
+    return [NSString stringWithFormat:@"%@%@", [f stringFromNumber:n] ?: @"—", unit.length ? [@" " stringByAppendingString:unit] : @""];
+}
+static HAEntity *PLive(NSString *eid) {
+    if (!eid.length) return nil;
+    HAConnectionManager *m = [HAConnectionManager sharedManager];
+    if (!m.isConnected || m.showingCachedData) return nil;
+    HAEntity *e = [m entityForId:eid];
+    return e.isAvailable ? e : nil;
+}
+static void PService(NSString *eid, NSString *service, NSDictionary *data) {
+    HAEntity *e = PLive(eid);
+    if (!e || !service.length) return;
+    [[HAConnectionManager sharedManager] callService:service inDomain:e.domain withData:data entityId:eid];
+}
+static UIViewController *PController(UIView *v) {
+    UIResponder *r = v;
+    while (r && ![r isKindOfClass:[UIViewController class]]) r = r.nextResponder;
+    UIViewController *c = (UIViewController *)r;
+    while (c.presentedViewController) c = c.presentedViewController;
+    return c;
+}
+static UILabel *PLabel(UIView *v, NSString *text, CGRect r, CGFloat size, UIColor *color, NSTextAlignment alignment) {
+    UILabel *l = [[UILabel alloc] initWithFrame:r];
+    l.text = text; l.textColor = color; l.font = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
+    l.textAlignment = alignment; l.adjustsFontSizeToFitWidth = YES; l.minimumScaleFactor = .55;
+    l.lineBreakMode = NSLineBreakByTruncatingTail; [v addSubview:l]; return l;
+}
+static UILabel *PIcon(UIView *v, NSString *name, CGRect r, UIColor *c, CGFloat size) {
+    NSString *glyph = [HAIconMapper glyphForIconName:name ?: @"mdi:help"];
+    UILabel *l = PLabel(v, glyph ?: @"•", r, size, c, NSTextAlignmentCenter);
+    if (glyph.length) l.font = [HAIconMapper mdiFontOfSize:size];
+    return l;
+}
+@interface HAPanelButton : UIButton
+@property(nonatomic, copy) void (^handler)(void);
+@end
+@implementation HAPanelButton
+- (void)pressed { if (self.handler) self.handler(); }
+@end
+static HAPanelButton *PButton(UIView *v, NSString *title, CGRect r, UIColor *c, BOOL enabled, void (^handler)(void)) {
+    HAPanelButton *b = [[HAPanelButton alloc] initWithFrame:r];
+    b.frame = r; [b setTitle:title forState:UIControlStateNormal]; [b setTitleColor:c forState:UIControlStateNormal]; [b setTitleColor:[c colorWithAlphaComponent:.4] forState:UIControlStateDisabled]; b.tintColor = c;
+    b.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:.08]; b.layer.cornerRadius = 8;
+    b.enabled = enabled; b.handler = handler;
+    [b addTarget:b action:@selector(pressed) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:b]; return b;
+}
+@interface HAPanelSwitch : UISwitch
+@property(nonatomic, copy) void (^handler)(BOOL);
+@end
+@implementation HAPanelSwitch
+- (void)changed { if (self.handler) self.handler(self.on); }
+@end
+static HAPanelSwitch *PSwitch(UIView *v, CGRect r, BOOL on, BOOL enabled, void (^handler)(BOOL)) {
+    HAPanelSwitch *s = [[HAPanelSwitch alloc] initWithFrame:CGRectZero];
+    s.transform = CGAffineTransformMakeScale(.78, .78); s.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+    s.on = on; s.enabled = enabled; s.handler = handler;
+    [s addTarget:s action:@selector(changed) forControlEvents:UIControlEventValueChanged]; [v addSubview:s]; return s;
+}
+static BOOL PSwitchDomain(HAEntity *e) {
+    return [@[@"switch", @"input_boolean", @"light", @"fan"] containsObject:e.domain ?: @""];
+}
+static NSString *PState(HAEntity *e, NSDictionary *d) {
+    if (!e.isAvailable) return @"—";
+    NSString *state = e.state ?: @"";
+    return PString(PDict(d[@"state_labels"])[state]) ?: PString(PDict(d[@"state_labels"])[state.lowercaseString]) ?: state;
+}
+static NSDate *PDate(NSString *s, NSTimeZone *tz) {
+    if (!s.length) return nil;
+    NSDateFormatter *f = [[NSDateFormatter alloc] init]; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.timeZone = tz;
+    // HA timestamps may have fractional seconds and offset, or a local input_datetime value.
+    for (NSString *fmt in @[@"yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX", @"yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", @"yyyy-MM-dd'T'HH:mm:ssXXXXX", @"yyyy-MM-dd HH:mm:ss", @"yyyy-MM-dd'T'HH:mm:ss"]) {
+        f.dateFormat = fmt; NSDate *d = [f dateFromString:s]; if (d) return d;
+    }
+    return nil;
+}
+static NSString *PGateService(HAEntity *e) {
+    if ([e.domain isEqual:@"button"] || [e.domain isEqual:@"input_button"]) return @"press";
+    if ([e.domain isEqual:@"cover"]) return @"open_cover";
+    if ([e.domain isEqual:@"script"]) return @"turn_on";
+    if ([e.domain isEqual:@"switch"] && [e.state isEqual:@"off"]) return @"turn_on";
+    return nil;
+}
+
+// The sheet uses the same service/feature model as the existing light cell.
+// Sliders commit once when released, never on a dashboard refresh.
+@interface HAPanelSlider : UISlider
+@property(nonatomic, copy) void (^handler)(float);
+@property(nonatomic, weak) UILabel *valueLabel;
+@property(nonatomic, copy) NSString *suffix;
+@end
+@implementation HAPanelSlider
+- (void)preview { self.valueLabel.text = [NSString stringWithFormat:@"%ld%@", (long)round(self.value), self.suffix ?: @""]; }
+- (void)commit { if (self.handler) self.handler(self.value); }
+@end
+@interface HALightPanelSheet : UIViewController
+@property(nonatomic, copy) NSDictionary *spec;
+@property(nonatomic, copy) NSString *entityId;
+@property(nonatomic, strong) UIScrollView *scroll;
+@property(nonatomic, strong) UILabel *status;
+@property(nonatomic, strong) HAPanelSwitch *power;
+@property(nonatomic, strong) HAPanelSlider *brightness;
+@property(nonatomic, strong) HAPanelSlider *temperature;
+@property(nonatomic, strong) HAPanelButton *effects;
+@property(nonatomic, assign) CGSize lastSize;
+@end
+@implementation HALightPanelSheet
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.view.backgroundColor = Color(@"#202630", [HATheme cellBackgroundColor]);
+    self.preferredContentSize = CGSizeMake(460, 440);
+    self.scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds]; self.scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:self.scroll];
+    for (NSString *name in @[HAConnectionManagerEntityDidUpdateNotification, HAConnectionManagerDidConnectNotification, HAConnectionManagerDidDisconnectNotification, HAConnectionManagerDidReceiveAllStatesNotification])
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(stateChanged:) name:name object:nil];
+}
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
+- (HAPanelSlider *)slider:(NSString *)title y:(CGFloat)y width:(CGFloat)w min:(float)min max:(float)max suffix:(NSString *)suffix handler:(void (^)(float))handler {
+    PLabel(self.scroll,title,CGRectMake(20,y,w-110,26),17,[UIColor whiteColor],NSTextAlignmentLeft);
+    UILabel *value = PLabel(self.scroll,@"—",CGRectMake(w-100,y,80,26),18,[UIColor whiteColor],NSTextAlignmentRight);
+    HAPanelSlider *slider = [[HAPanelSlider alloc] initWithFrame:CGRectMake(20,y+28,w-40,40)];
+    slider.minimumValue = min; slider.maximumValue = max; slider.minimumTrackTintColor = PAmber();
+    slider.handler = handler; slider.valueLabel = value; slider.suffix = suffix;
+    [slider addTarget:slider action:@selector(preview) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:slider action:@selector(commit) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [self.scroll addSubview:slider]; return slider;
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews]; CGSize size = self.scroll.bounds.size;
+    if (size.width < 100 || CGSizeEqualToSize(size,self.lastSize)) return;
+    self.lastSize = size;
+    for (UIView *v in self.scroll.subviews) [v removeFromSuperview];
+    self.brightness = nil; self.temperature = nil; self.effects = nil;
+    CGFloat w = size.width, y = 12; NSString *eid = self.entityId;
+    HAEntity *e = [[HAConnectionManager sharedManager] entityForId:eid];
+    __weak typeof(self) weakSelf = self;
+    PLabel(self.scroll,PString(self.spec[@"title"]) ?: @"Свет",CGRectMake(20,y,w-120,40),24,[UIColor whiteColor],NSTextAlignmentLeft);
+    PButton(self.scroll,@"Готово",CGRectMake(w-98,y,78,40),[UIColor whiteColor],YES,^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; });
+    y += 54;
+    self.status = PLabel(self.scroll,@"",CGRectMake(20,y,w-100,38),18,[UIColor whiteColor],NSTextAlignmentLeft);
+    self.power = PSwitch(self.scroll,CGRectMake(w-80,y,60,38),e.isOn,PLive(eid)!=nil,^(BOOL on){ if ([PLive(eid).domain isEqual:@"light"]) PService(eid,on?@"turn_on":@"turn_off",nil); });
+    y += 50;
+    NSArray *modes = PArray(e.attributes[@"supported_color_modes"]);
+    BOOL supportsBrightness = PNumber(e.attributes[@"brightness"]) != nil;
+    for (NSString *mode in modes) if ([@[@"brightness",@"color_temp",@"hs",@"xy",@"rgb",@"rgbw",@"rgbww",@"white"] containsObject:mode]) supportsBrightness = YES;
+    if (supportsBrightness && ![PNumber(self.spec[@"hide_brightness"]) boolValue]) {
+        self.brightness = [self slider:PString(self.spec[@"brightness_label"]) ?: @"Яркость" y:y width:w min:1 max:100 suffix:@"%" handler:^(float value){ if ([PLive(eid).domain isEqual:@"light"]) PService(eid,@"turn_on",@{@"brightness_pct": @((NSInteger)round(value))}); }];
+        y += 76;
+    }
+    NSNumber *lo = [e minColorTempKelvin], *hi = [e maxColorTempKelvin];
+    if ([e supportsColorTemp] && lo && hi && lo.floatValue > 0 && hi.floatValue > lo.floatValue && ![PNumber(self.spec[@"hide_temperature"]) boolValue]) {
+        self.temperature = [self slider:PString(self.spec[@"temperature_label"]) ?: @"Цветовая температура" y:y width:w min:lo.floatValue max:hi.floatValue suffix:@" K" handler:^(float value){
+            HAEntity *live = PLive(eid); NSNumber *a = [live minColorTempKelvin], *b = [live maxColorTempKelvin];
+            if ([live.domain isEqual:@"light"] && [live supportsColorTemp] && a && b && value >= a.floatValue && value <= b.floatValue) PService(eid,@"turn_on",@{@"color_temp_kelvin": @((NSInteger)round(value))});
+        }];
+        y += 76;
+    }
+    if (e.effectList.count && ![PNumber(self.spec[@"hide_effects"]) boolValue]) {
+        self.effects = PButton(self.scroll,@"Режимы",CGRectMake(20,y,w-40,44),[UIColor whiteColor],YES,^{ [weakSelf selectEffect]; }); y += 54;
+    }
+    NSArray *presets = PArray(self.spec[@"presets"]); NSUInteger n=0;
+    for (id raw in presets) {
+        if (++n > 10) break; NSDictionary *p = PDict(raw); NSString *name = PString(p[@"name"]);
+        if (!name.length) continue;
+        PButton(self.scroll,name,CGRectMake(20,y,w-40,42),[UIColor whiteColor],YES,^{ [weakSelf applyPreset:p]; }); y += 48;
+    }
+    self.scroll.contentSize = CGSizeMake(w,y+12); [self refresh];
+}
+- (void)stateChanged:(NSNotification *)n {
+    HAEntity *e = n.userInfo[@"entity"];
+    if (e && ![e.entityId isEqual:self.entityId]) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self refresh]; });
+}
+- (void)refresh {
+    HAEntity *e = PLive(self.entityId); BOOL ok = [e.domain isEqual:@"light"];
+    self.status.text = ok ? (e.isOn ? @"Включено" : @"Выключено") : @"Нет связи";
+    [self.power setOn:e.isOn animated:NO]; self.power.enabled = ok;
+    self.brightness.enabled = ok; self.temperature.enabled = ok; self.effects.enabled = ok;
+    if (self.brightness && !self.brightness.tracking) { self.brightness.value = e.brightnessPercent; [self.brightness preview]; }
+    if (self.temperature && !self.temperature.tracking) { NSNumber *value = [e colorTempKelvin]; if (value) self.temperature.value = value.floatValue; [self.temperature preview]; if (!value) self.temperature.valueLabel.text=@"—"; }
+    [self.effects setTitle:[NSString stringWithFormat:@"Режим: %@", e.effect ?: @"Выбрать"] forState:UIControlStateNormal];
+}
+- (void)selectEffect {
+    HAEntity *e = PLive(self.entityId); if (![e.domain isEqual:@"light"]) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Режим работы" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    NSString *eid = self.entityId;
+    for (NSString *effect in e.effectList) if ([effect isKindOfClass:[NSString class]])
+        [a addAction:[UIAlertAction actionWithTitle:effect style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ HAEntity *live = PLive(eid); if ([live.domain isEqual:@"light"] && [live.effectList containsObject:effect]) PService(eid,@"turn_on",@{@"effect":effect}); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]]; [self presentViewController:a animated:YES completion:nil];
+}
+- (void)applyPreset:(NSDictionary *)p {
+    HAEntity *e = PLive(self.entityId); if (![e.domain isEqual:@"light"]) return;
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    NSNumber *b = PNumber(p[@"brightness_pct"]), *k = PNumber(p[@"color_temp_kelvin"]);
+    if (b && self.brightness && b.doubleValue >= 1 && b.doubleValue <= 100) d[@"brightness_pct"] = b;
+    if (k && self.temperature && k.doubleValue >= [e minColorTempKelvin].doubleValue && k.doubleValue <= [e maxColorTempKelvin].doubleValue) d[@"color_temp_kelvin"] = k;
+    NSString *effect = PString(p[@"effect"]); if (effect && [e.effectList containsObject:effect]) d[@"effect"] = effect;
+    if (d.count) PService(self.entityId,@"turn_on",d);
+}
+@end
+
+@interface HAIPadPanelView : UIView
+@property(nonatomic, copy) NSDictionary *config;
+@property(nonatomic, copy) NSDictionary *entities;
+@property(nonatomic, strong) NSMutableDictionary *history;
+@property(nonatomic, strong) NSMutableDictionary *requested;
+@property(nonatomic, strong) NSMutableDictionary *openings;
+@property(nonatomic, strong) NSMutableDictionary *doorStates;
+@property(nonatomic, strong) NSMutableDictionary *pendingTargets;
+@property(nonatomic, assign) BOOL dirty;
+@property(nonatomic, assign) BOOL retryScheduled;
+@property(nonatomic, assign) CGSize oldSize;
++ (CGFloat)height:(NSDictionary *)config;
+- (void)update:(NSDictionary *)config entities:(NSDictionary *)entities;
+@end
+@implementation HAIPadPanelView
++ (CGFloat)height:(NSDictionary *)config {
+    NSDictionary *a=PDict(config[@"appearance"]); CGFloat h=2*PSize(a,@"padding",8,0,24), gap=PSize(a,@"gap",6,0,22); NSArray *rows=PArray(config[@"layout"]);
+    for (NSDictionary *row in rows) h += [row[@"height"] doubleValue];
+    return MAX(44,h+MAX(0,(NSInteger)rows.count-1)*gap);
+}
+- (instancetype)initWithFrame:(CGRect)r {
+    if ((self=[super initWithFrame:r])) { _history=[NSMutableDictionary dictionary]; _requested=[NSMutableDictionary dictionary]; _openings=[NSMutableDictionary dictionary]; _doorStates=[NSMutableDictionary dictionary]; _pendingTargets=[NSMutableDictionary dictionary]; _dirty=YES; }
+    return self;
+}
+- (void)update:(NSDictionary *)config entities:(NSDictionary *)entities {
+    if (![self.config isEqual:config]) { [self.history removeAllObjects]; [self.requested removeAllObjects]; [self.openings removeAllObjects]; [self.doorStates removeAllObjects]; [self.pendingTargets removeAllObjects]; }
+    self.config=config; self.entities=entities; self.dirty=YES; [self setNeedsLayout];
+}
+- (HAEntity *)entity:(id)eid { NSString *s=PString(eid); return s.length ? self.entities[s] : nil; }
+- (NSTimeZone *)zone:(NSDictionary *)d { return [NSTimeZone timeZoneWithName:PString(d[@"time_zone"]) ?: PString(PDict(self.config[@"appearance"])[@"time_zone"]) ?: @"Europe/Moscow"] ?: [NSTimeZone localTimeZone]; }
+- (BOOL)hasTracking:(UIView *)view {
+    if ([view isKindOfClass:[UIControl class]] && [(UIControl *)view isTracking]) return YES;
+    for (UIView *child in view.subviews) if ([self hasTracking:child]) return YES;
+    return NO;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews]; CGSize size=self.bounds.size;
+    if ([self hasTracking:self]) {
+        if (!self.retryScheduled) {
+            self.retryScheduled=YES; __weak typeof(self) weakSelf=self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.15*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ weakSelf.retryScheduled=NO; [weakSelf setNeedsLayout]; });
+        }
+        return;
+    }
+    if (!self.dirty && CGSizeEqualToSize(size,self.oldSize)) return;
+    self.oldSize=size; self.dirty=NO;
+    for (UIView *v in self.subviews) [v removeFromSuperview];
+    NSDictionary *a=PDict(self.config[@"appearance"]);
+    CGFloat pad=PSize(a,@"padding",8,0,24), gap=PSize(a,@"gap",6,0,22), y=pad, width=size.width-2*pad;
+    if (width<40) return;
+    for (NSDictionary *row in PArray(self.config[@"layout"])) {
+        CGFloat h=[row[@"height"] doubleValue]; NSArray *items=PArray(row[@"items"]); CGFloat total=0;
+        for (NSDictionary *item in items) total += PSize(item,@"weight",1,.25,8);
+        CGFloat usable=width-MAX(0,(NSInteger)items.count-1)*gap, x=pad;
+        if (usable<=0 || total<=0) continue;
+        for (NSDictionary *item in items) {
+            CGFloat w=usable*PSize(item,@"weight",1,.25,8)/total;
+            UIView *v=[[UIView alloc] initWithFrame:CGRectMake(x,y,w,h)]; v.clipsToBounds=YES; v.layer.cornerRadius=PSize(item,@"corner_radius",8,0,20);
+            v.backgroundColor=PColor(item,@"background_color", [UIColor clearColor]); [self addSubview:v]; [self render:item in:v]; x+=w+gap;
+        }
+        y+=h+gap;
+    }
+}
+- (void)render:(NSDictionary *)d in:(UIView *)v {
+    NSString *kind=PString(d[@"kind"]), *eid=PString(d[@"entity"]), *title=PString(d[@"title"]) ?: @"";
+    HAEntity *e=[self entity:eid]; CGFloat w=v.bounds.size.width,h=v.bounds.size.height;
+    UIColor *fg=PColor(d,@"text_color",[HATheme primaryTextColor]), *muted=PColor(d,@"secondary_color",[HATheme secondaryTextColor]);
+    CGFloat fs=PSize(d,@"font_size",15,10,30), vs=PSize(d,@"value_font_size",24,12,48);
+    __weak typeof(self) weakSelf=self; __weak UIView *weakV=v;
+    if ([kind isEqual:@"header"]) {
+        NSString *logo=PString(d[@"logo"]) ?: title; CGFloat lw=MIN(w*.46, PSize(d,@"logo_width",145,60,240));
+        UILabel *l=PLabel(v,logo,CGRectMake(3,3,lw,h-6),PSize(d,@"logo_font_size",24,12,42),PColor(d,@"logo_color",[UIColor whiteColor]),NSTextAlignmentCenter);
+        l.backgroundColor=PColor(d,@"logo_background",Color(@"#075BAA",fg)); l.layer.cornerRadius=4; l.clipsToBounds=YES;
+        HAEntity *ind=[self entity:d[@"indicator_entity"]]; UIView *dot=[[UIView alloc] initWithFrame:CGRectMake(lw+12,(h-12)/2,12,12)]; dot.layer.cornerRadius=6;
+        dot.backgroundColor=ind.isAvailable && ind.isOn ? PColor(d,@"indicator_on_color",PGreen()) : PColor(d,@"indicator_off_color",[UIColor grayColor]); [v addSubview:dot];
+        dot.isAccessibilityElement=YES; dot.accessibilityLabel=ind.isAvailable?(ind.isOn?@"Горелка включена":@"Горелка выключена"):@"Горелка недоступна";
+        UIColor *stateColor=PColor(PDict(d[@"state_colors"]),e.state ?: @"",muted);
+        if (e.state.length) stateColor=PColor(PDict(d[@"state_colors"]),e.state.lowercaseString,stateColor);
+        PLabel(v,PState(e,d),CGRectMake(lw+29,0,MAX(0,w-lw-33),h),fs,stateColor,NSTextAlignmentRight);
+    } else if ([kind isEqual:@"thermostat"]) {
+        NSString *unit=PString(d[@"unit"]) ?: @"°C"; HAEntity *actualEntity=[self entity:d[@"actual_entity"]]; NSNumber *actual=(actualEntity.isAvailable?PNumber(actualEntity.state):nil) ?: (e.isAvailable ? PNumber(e.attributes[@"current_temperature"]) : nil);
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:thermometer",CGRectMake(3,3,28,30),PColor(d,@"icon_color",PAmber()),23);
+        PLabel(v,title,CGRectMake(34,2,MAX(0,w-37),24),fs,fg,NSTextAlignmentLeft);
+        PLabel(v,[NSString stringWithFormat:@"%@ %@",PString(d[@"actual_label"]) ?: @"Факт",PFormat(actual,(NSInteger)PSize(d,@"decimals",1,0,3),unit)],CGRectMake(34,25,MAX(0,w-37),22),fs,muted,NSTextAlignmentLeft);
+        NSNumber *target=e.isAvailable ? PNumber(e.attributes[@"temperature"]) : nil; CGFloat by=MAX(47,h-36), bh=MAX(0,h-by-2), bw=MIN(46,w*.25);
+        UILabel *targetLabel=PLabel(v,PFormat(target,(NSInteger)PSize(d,@"target_decimals",1,0,3),unit),CGRectMake(bw+2,by,MAX(0,w-2*bw-4),bh),vs,fg,NSTextAlignmentCenter);
+        targetLabel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.06]; targetLabel.layer.cornerRadius=7; targetLabel.clipsToBounds=YES;
+        NSNumber *step=PNumber(d[@"step"]);
+        for (NSNumber *direction in @[@-1,@1]) {
+            BOOL plus=direction.integerValue>0; NSNumber *next=[HAIPadTableConfig temperatureTargetForEntity:PLive(eid) direction:direction.integerValue step:step]; BOOL enabled=next && ![next isEqual:target];
+            PButton(v,plus?@"+":@"−",CGRectMake(plus?w-bw:0,by,bw,bh),fg,enabled,^{ [weakSelf adjust:eid direction:direction.integerValue step:step]; });
+        }
+    } else if ([kind isEqual:@"graph"]) {
+        [self graph:d in:v];
+    } else if ([kind isEqual:@"progress"]) {
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:dishwasher",CGRectMake(3,3,28,30),PColor(d,@"icon_color",fg),25);
+        PLabel(v,title,CGRectMake(34,2,MAX(0,w-38),24),fs,fg,NSTextAlignmentLeft);
+        PLabel(v,PState(e,d),CGRectMake(4,27,w*.65,24),fs,muted,NSTextAlignmentLeft);
+        HAEntity *progress=[self entity:d[@"progress_entity"]]; NSNumber *n=progress.isAvailable?PNumber(progress.state):nil;
+        if (n && (n.doubleValue<0 || n.doubleValue>100)) n=nil;
+        NSArray *active=PArray(d[@"active_states"]); BOOL show=(!active.count || [active containsObject:e.state ?: @""] || [active containsObject:e.state.lowercaseString ?: @""]);
+        PLabel(v,show?PFormat(n,0,@"%"):@"—",CGRectMake(w*.65,27,w*.35-4,24),vs,PColor(d,@"progress_color",PGreen()),NSTextAlignmentRight);
+        UIView *track=[[UIView alloc] initWithFrame:CGRectMake(5,h-13,MAX(0,w-10),7)]; track.layer.cornerRadius=3.5; track.clipsToBounds=YES; track.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.12]; [v addSubview:track];
+        if (show && n) { UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(0,0,track.bounds.size.width*n.doubleValue/100,7)]; bar.backgroundColor=PColor(d,@"progress_color",PGreen()); [track addSubview:bar]; }
+    } else if ([kind isEqual:@"doors"]) {
+        NSArray *items=PArray(d[@"items"]); CGFloat rh=h/MAX(1,MIN(8,items.count)); NSUInteger i=0;
+        for (id raw in items) { if(i>=8)break; [self door:PDict(raw) parent:d in:v y:i*rh height:rh]; i++; }
+    } else if ([kind isEqual:@"switches"]) {
+        PLabel(v,title,CGRectMake(4,0,w-8,20),fs,fg,NSTextAlignmentLeft); NSArray *items=PArray(d[@"items"]); CGFloat rh=MAX(0,(h-20)/MAX(1,MIN(8,items.count))); NSUInteger i=0;
+        for(id raw in items) {
+            if(i>=8)break; NSDictionary *item=PDict(raw); NSString *sid=PString(item[@"entity"]); HAEntity *s=[self entity:sid]; HAEntity *live=PLive(sid); CGFloat yy=20+i*rh;
+            PLabel(v,PString(item[@"title"]) ?: @"",CGRectMake(4,yy,MAX(0,w-52),rh),PSize(item,@"font_size",12,9,24),fg,NSTextAlignmentLeft);
+            PSwitch(v,CGRectMake(MAX(0,w-49),yy,49,rh),s.isOn,live && PSwitchDomain(live),^(BOOL on){ if (PSwitchDomain(PLive(sid))) PService(sid,on?@"turn_on":@"turn_off",nil); }); i++;
+        }
+    } else if ([kind isEqual:@"action"]) {
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:gate",CGRectMake(0,4,w,32),PColor(d,@"icon_color",fg),28);
+        PLabel(v,title,CGRectMake(2,34,w-4,22),fs,fg,NSTextAlignmentCenter);
+        PButton(v,PString(d[@"button_label"]) ?: @"Открыть",CGRectMake(3,MAX(56,h-34),MAX(0,w-6),30),PColor(d,@"button_color",PAmber()),PGateService(PLive(eid))!=nil,^{ [weakSelf confirmAction:d view:weakV]; });
+    } else if ([kind isEqual:@"light"]) {
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(0,3,w,32), e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,28);
+        PLabel(v,title,CGRectMake(2,35,w-4,19),fs,fg,NSTextAlignmentCenter);
+        PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(2,55,w-4,21),fs,muted,NSTextAlignmentCenter);
+        HAPanelButton *b=PButton(v,@"",v.bounds,fg,[PLive(eid).domain isEqual:@"light"],^{ UIViewController *c=PController(weakV); if(c && [PLive(eid).domain isEqual:@"light"]) { HALightPanelSheet *sheet=[HALightPanelSheet new]; sheet.spec=d; sheet.entityId=eid; sheet.modalPresentationStyle=UIModalPresentationFormSheet; [c presentViewController:sheet animated:YES completion:nil]; } });
+        b.backgroundColor=[UIColor clearColor]; b.accessibilityLabel=title;
+    } else if ([kind isEqual:@"state"]) {
+        PIcon(v,PString(d[@"icon"]),CGRectMake(2,2,35,h-4),PColor(d,@"icon_color",fg),PSize(d,@"icon_size",28,12,44));
+        PLabel(v,title,CGRectMake(40,2,MAX(0,w-43),h*.42),fs,fg,NSTextAlignmentLeft);
+        PLabel(v,PState(e,d),CGRectMake(40,h*.42,MAX(0,w-43),h*.55),vs,PColor(PDict(d[@"state_colors"]),e.state ?: @"",fg),NSTextAlignmentLeft);
+    }
+}
+- (void)adjust:(NSString *)eid direction:(NSInteger)direction step:(NSNumber *)step {
+    HAEntity *e=PLive(eid); NSNumber *next=[HAIPadTableConfig temperatureTargetForEntity:e direction:direction step:step];
+    if(!next || [next isEqual:e.attributes[@"temperature"]])return;
+    // Avoid repeating a command while HA is still reporting the previous target.
+    NSDictionary *pending=self.pendingTargets[eid]; if(pending && [pending[@"from"] isEqual:e.attributes[@"temperature"]] && [NSDate date].timeIntervalSince1970-[pending[@"time"] doubleValue]<2) return;
+    self.pendingTargets[eid]=@{@"from":e.attributes[@"temperature"],@"time":@([NSDate date].timeIntervalSince1970)};
+    PService(eid,@"set_temperature",@{@"temperature":next});
+}
+- (void)confirmAction:(NSDictionary *)d view:(UIView *)v {
+    NSString *eid=PString(d[@"entity"]); HAEntity *e=PLive(eid); if (!PGateService(e)) return;
+    // A gate opening is always explicitly confirmed; a relay's ON state is not a gate position.
+    UIViewController *c=PController(v); if(!c)return;
+    UIAlertController *a=[UIAlertController alertControllerWithTitle:PString(d[@"confirm_title"]) ?: @"Открыть ворота?" message:PString(d[@"confirm_message"]) preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:PString(d[@"button_label"]) ?: @"Открыть" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ NSString *service=PGateService(PLive(eid)); if(service)PService(eid,service,nil); }]];
+    [c presentViewController:a animated:YES completion:nil];
+}
+- (void)door:(NSDictionary *)d parent:(NSDictionary *)parent in:(UIView *)v y:(CGFloat)y height:(CGFloat)h {
+    NSString *eid=PString(d[@"entity"]); HAEntity *e=[self entity:eid]; CGFloat w=v.bounds.size.width;
+    BOOL valid=e.isAvailable && ([@[@"on",@"off"] containsObject:e.state ?: @""]); BOOL open=valid && e.isOn;
+    UIColor *c=valid?(open?PColor(d,@"open_color",PAmber()):PColor(d,@"closed_color",PGreen())):[UIColor grayColor];
+    UILabel *icon=PIcon(v,open?(PString(d[@"open_icon"]) ?: @"mdi:door-open"):(PString(d[@"closed_icon"]) ?: @"mdi:door-closed"),CGRectMake(3,y+1,36,h-2),c,PSize(d,@"icon_size",26,12,42));
+    NSString *old=eid.length?self.doorStates[eid]:nil;
+    if(valid && eid.length) {
+        if(old && ![old isEqual:e.state] && (![d[@"animate"] isKindOfClass:[NSNumber class]] || [d[@"animate"] boolValue])) {
+            icon.transform=CGAffineTransformMakeScale(.65,.92); [UIView animateWithDuration:.22 animations:^{icon.transform=CGAffineTransformIdentity;}];
+        }
+        self.doorStates[eid]=e.state;
+        if(open) { NSDate *date=PDate(e.lastChanged,[self zone:parent]); if(date) self.openings[eid]=@([date timeIntervalSince1970]); }
+    }
+    NSTimeZone *tz=[self zone:parent]; HAEntity *helper=[self entity:d[@"last_opened_entity"]]; NSDate *fromHelper=helper.isAvailable?PDate(helper.state,tz):nil;
+    NSNumber *stamp=fromHelper?@([fromHelper timeIntervalSince1970]):(eid.length?self.openings[eid]:nil);
+    if(!fromHelper && eid.length && valid && !open) [self requestDoor:eid hours:(NSInteger)PSize(d,@"history_hours",168,1,720)];
+    NSDateFormatter *f=[NSDateFormatter new]; f.locale=[NSLocale localeWithLocaleIdentifier:@"ru_RU"]; f.timeZone=tz; f.dateFormat=PString(d[@"date_format"]) ?: @"dd.MM HH:mm";
+    NSString *time=stamp?[f stringFromDate:[NSDate dateWithTimeIntervalSince1970:stamp.doubleValue]]:@"—";
+    CGFloat fs=PSize(d,@"font_size",13,9,25);
+    PLabel(v,PString(d[@"title"]) ?: @"Дверь",CGRectMake(40,y,MAX(0,w-43),h*.45),fs,[HATheme primaryTextColor],NSTextAlignmentLeft);
+    NSString *state=valid?(open?@"Открыта":@"Закрыта"):@"—";
+    PLabel(v,[NSString stringWithFormat:@"%@ · %@",state,time],CGRectMake(40,y+h*.45,MAX(0,w-43),h*.53),PSize(d,@"detail_font_size",11,8,20),c,NSTextAlignmentLeft);
+}
+- (void)requestDoor:(NSString *)eid hours:(NSInteger)hours {
+    NSString *key=[@"door:" stringByAppendingString:eid]; NSDate *requested=self.requested[key]; if(!PLive(eid)||(requested && -requested.timeIntervalSinceNow<1800))return;
+    self.requested[key]=[NSDate date]; NSDictionary *config=self.config; __weak typeof(self) weakSelf=self;
+    [[HAHistoryManager sharedManager] fetchTimelineForEntityId:eid hoursBack:hours completion:^(NSArray *segments,NSError *error){
+        dispatch_async(dispatch_get_main_queue(),^{ HAIPadPanelView *s=weakSelf; if(!s || ![s.config isEqual:config])return;
+            if(error)return;
+            NSNumber *last=[HAIPadTableConfig lastOpeningInSegments:segments]; if(last && last.doubleValue>[s.openings[eid] doubleValue]) s.openings[eid]=last;
+            s.dirty=YES; [s setNeedsLayout];
+        });
+    }];
+}
+- (void)graph:(NSDictionary *)d in:(UIView *)v {
+    CGFloat w=v.bounds.size.width,h=v.bounds.size.height; NSInteger hours=(NSInteger)PSize(d,@"hours_to_show",12,1,168);
+    NSArray *specs=PArray(d[@"series"]); NSMutableArray *series=[NSMutableArray array]; NSUInteger i=0; NSTimeInterval now=[NSDate date].timeIntervalSince1970;
+    NSString *unit=PString(d[@"unit"]) ?: @"°C";
+    for (id raw in specs) {
+        if(i>=4)break; NSDictionary *spec=PDict(raw); NSString *eid=PString(spec[@"entity"]); HAEntity *e=[self entity:eid];
+        UIColor *c=PColor(spec,@"color",i==0?Color(@"#F87171",[UIColor redColor]):Color(@"#60A5FA",[UIColor blueColor]));
+        NSString *label=PString(spec[@"title"]) ?: e.friendlyName ?: @"—"; NSString *actualUnit=e.unitOfMeasurement;
+        BOOL match=!actualUnit.length || [actualUnit isEqual:unit]; NSNumber *value=e.isAvailable && match?PNumber(e.state):nil;
+        CGFloat lw=w/MAX(1,MIN(4,specs.count)); PLabel(v,[NSString stringWithFormat:@"%@  %@",label,PFormat(value,(NSInteger)PSize(spec,@"decimals",1,0,3),unit)],CGRectMake(i*lw+2,0,lw-4,23),PSize(d,@"legend_font_size",13,9,24),c,NSTextAlignmentCenter); i++;
+        if(!eid.length || !match)continue;
+        NSString *key=[NSString stringWithFormat:@"graph:%@:%ld",eid,(long)hours];
+        NSDate *requested=self.requested[key]; if(PLive(eid) && (!requested || -requested.timeIntervalSinceNow>300)){
+            self.requested[key]=[NSDate date]; NSDictionary *config=self.config; __weak typeof(self) weakSelf=self;
+            [[HAHistoryManager sharedManager] fetchHistoryForEntityId:eid hoursBack:hours completion:^(NSArray *points,NSError *error){ dispatch_async(dispatch_get_main_queue(),^{ HAIPadPanelView *s=weakSelf; if(!s || ![s.config isEqual:config])return; if(!error){s.history[key]=points ?: @[];s.dirty=YES;[s setNeedsLayout];} }); }];
+        }
+        NSMutableArray *points=[NSMutableArray array]; for(NSDictionary *point in PArray(self.history[key])) if([point[@"timestamp"] doubleValue]>=now-hours*3600) [points addObject:point];
+        if(value && PLive(eid) && points.count){ [points addObject:@{@"timestamp":@(now),@"value":value}]; }
+        if(points.count)[series addObject:@{@"points":points,@"color":c,@"label":label,@"unit":unit}];
+    }
+    if(!series.count){PLabel(v,@"Нет данных графика",CGRectMake(0,24,w,MAX(0,h-24)),13,[HATheme secondaryTextColor],NSTextAlignmentCenter);return;}
+    HAGraphView *graph=[[HAGraphView alloc] initWithFrame:CGRectMake(0,24,w,MAX(0,h-24))];
+    graph.backgroundColor=[UIColor clearColor]; graph.showAxisLabels=YES; graph.axisTimeFormat=PString(d[@"time_format"]) ?: @"HH:mm"; graph.displayTimeZone=[self zone:d];
+    graph.plotRightInset=PSize(d,@"plot_right_inset",16,0,44); graph.displayDecimals=PNumber(d[@"axis_decimals"]) ?: @0; graph.dataSeries=series; graph.inspectionEnabled=NO; [v addSubview:graph];
+}
+@end

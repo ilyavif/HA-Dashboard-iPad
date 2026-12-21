@@ -354,7 +354,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                 }
                 BOOL isCompositeCard = ([effectiveCardType isEqualToString:@"entities"] ||
                                         [effectiveCardType containsString:@"badge"] ||
-                                        [effectiveCardType isEqualToString:@"graph"] || [effectiveCardType isEqualToString:@"ipad-table"]) && cs.entityIds.count > 0;
+                                        [effectiveCardType isEqualToString:@"graph"] || [effectiveCardType isEqualToString:@"ipad-table"]) && (cs.entityIds.count > 0 || [effectiveCardType isEqualToString:@"ipad-table"]);
                 if (isCompositeCard) {
                     HADashboardConfigItem *item = [[HADashboardConfigItem alloc] init];
                     item.entityId = cs.entityIds.firstObject;
@@ -1085,7 +1085,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
 
     // Extract entities from this card
     NSArray<NSDictionary *> *extracted = [self extractEntitiesFromCard:card];
-    if (extracted.count == 0) {
+    if (extracted.count == 0 && ![cardType isEqualToString:@"custom:ipad-panel"]) {
         [self _handleUnsupportedCard:card
                                  path:cardPath
                          sectionTitle:sectionTitle
@@ -1497,7 +1497,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         if (changed) section.customProperties = [props copy];
     }
 
-    if (isComposite && entityIds.count > 0) {
+    if (isComposite && (entityIds.count > 0 || [cardType isEqualToString:@"custom:ipad-panel"])) {
         HADashboardConfigItem *item = [[HADashboardConfigItem alloc] init];
         item.entityId    = entityIds.firstObject;
         item.cardType    = compositeType;

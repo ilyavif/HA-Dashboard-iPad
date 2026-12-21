@@ -247,4 +247,34 @@
     NSDictionary *c = [HAIPadTableConfig normalizeCard:@{@"type": @"custom:ipad-table", @"rows": @[[NSNull null]], @"headers": @[@4]}];
     XCTAssertEqual([HAIPadTableConfig entityIds:c].count, 0u);
 }
+- (void)testPanelDependenciesAndEntitylessPlaceholder {
+    NSDictionary *card = @{@"type": @"custom:ipad-panel", @"layout": @[
+        @{@"height": @90, @"items": @[@{@"kind": @"thermostat", @"entity": @"climate.room", @"actual_entity": @"sensor.room"}, @{@"kind": @"graph", @"series": @[@{@"entity": @"sensor.supply"}, @{@"entity": @"sensor.return"}]}]},
+        @{@"height": @100, @"items": @[@{@"kind": @"doors", @"items": @[@{@"entity": @"binary_sensor.door", @"last_opened_entity": @"input_datetime.last_open"}, @{@"entity": @""}]}, @{@"kind": @"progress", @"entity": @"sensor.dishwasher", @"progress_entity": @"sensor.progress"}]}]};
+    NSDictionary *config = [HAIPadTableConfig normalizeCard:card];
+    XCTAssertTrue([config[@"panel"] boolValue]);
+    XCTAssertEqual([HAIPadTableConfig entityIds:config].count, 8u);
+    HALovelaceView *v = [[HALovelaceView alloc] init]; v.rawCards = @[card];
+    HADashboardConfig *cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    XCTAssertEqual(cfg.items.count, 1u);
+    XCTAssertEqualObjects(cfg.items.firstObject.cardType, @"ipad-table");
+    XCTAssertEqualWithAccuracy([HAIPadTableCell preferredHeightForSection:cfg.sections.firstObject width:600],212,0.01);
+    v.rawCards = @[@{@"type": @"custom:ipad-panel", @"layout": @[@{@"items": @[@{@"kind": @"light", @"entity": @""}]}]}];
+    cfg = [HALovelaceParser dashboardConfigFromView:v columns:3];
+    XCTAssertEqual(cfg.items.count,1u);
+    XCTAssertEqualObjects(cfg.items.firstObject.cardType,@"ipad-table");
+}
+- (void)testPanelThermostatLimitsAndMissingTargets {
+    HAEntity *e = [[HAEntity alloc] initWithDictionary:@{@"entity_id": @"climate.room", @"state": @"heat", @"attributes": @{@"temperature": @24, @"min_temp": @10, @"max_temp": @24, @"target_temp_step": @0.5, @"supported_features": @1}}];
+    XCTAssertEqualObjects([HAIPadTableConfig temperatureTargetForEntity:e direction:1 step:@2], @24);
+    XCTAssertEqualObjects([HAIPadTableConfig temperatureTargetForEntity:e direction:-1 step:@2], @23.5);
+    e.state = @"unavailable";
+    XCTAssertNil([HAIPadTableConfig temperatureTargetForEntity:e direction:1 step:@1]);
+    XCTAssertNil([HAIPadTableConfig temperatureTargetForEntity:[self entity:@"sensor.test" state:@"24" unit:@"°C"] direction:1 step:@1]);
+}
+- (void)testDoorOpeningDoesNotMistakeStartOfHistoryForOpening {
+    XCTAssertNil([HAIPadTableConfig lastOpeningInSegments:@[@{@"state": @"on", @"start": @100}, @{@"state": @"off", @"start": @200}]]);
+    NSArray *segments = @[@{@"state": @"off", @"start": @100}, @{@"state": @"on", @"start": @200}, @{@"state": @"off", @"start": @300}, @{@"state": @"unknown", @"start": @400}, @{@"state": @"on", @"start": @500}];
+    XCTAssertEqualObjects([HAIPadTableConfig lastOpeningInSegments:segments], @200);
+}
 @end

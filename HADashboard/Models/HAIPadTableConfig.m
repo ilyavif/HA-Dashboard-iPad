@@ -24,11 +24,26 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
 }
 @implementation HAIPadTableConfig
 + (BOOL)supportsType:(NSString *)type {
-    return [type isEqualToString:@"custom:ipad-table"] || [type isEqualToString:@"custom:ipad-expenses"];
+    return [type isEqualToString:@"custom:ipad-table"] || [type isEqualToString:@"custom:ipad-expenses"] || [type isEqualToString:@"custom:ipad-panel"];
 }
 + (NSDictionary *)normalizeCard:(NSDictionary *)card {
     card = Dict(card);
     NSDictionary *appearance = Dict(card[@"appearance"]);
+    if ([card[@"type"] isEqual:@"custom:ipad-panel"]) {
+        NSMutableArray *layout = [NSMutableArray array];
+        for (id raw in Array(card[@"layout"])) {
+            if (layout.count >= 12) break;
+            NSDictionary *row = Dict(raw);
+            NSMutableArray *items = [NSMutableArray array];
+            for (id entry in Array(row[@"items"])) {
+                if (items.count >= 6) break;
+                NSDictionary *item = Dict(entry);
+                if ([@[@"header", @"thermostat", @"graph", @"progress", @"doors", @"switches", @"action", @"light", @"state"] containsObject:Str(item[@"kind"]) ?: @""]) [items addObject:item];
+            }
+            if (items.count) [layout addObject:@{@"height": @(MAX(44, MIN(320, Num(row[@"height"]) ? [row[@"height"] doubleValue] : 96))), @"items": items}];
+        }
+        return @{@"panel": @YES, @"layout": layout, @"appearance": appearance};
+    }
     NSMutableDictionary *a = [@{@"decimals": @0, @"show_resource_names": @YES, @"horizontal_dividers": @YES, @"vertical_dividers": @YES, @"icon_size": @36, @"value_font_size": @30, @"unit_font_size": @15, @"value_color": @"#FFFFFF", @"cost_color": @"#86EFAC", @"title_font_size": @17, @"header_font_size": @17, @"resource_name_font_size": @15, @"cost_font_size": @0, @"cost_unit_font_size": @0, @"row_padding": @14, @"background_color": @""} mutableCopy];
     for (NSString *k in a.allKeys) {
         id v = appearance[k];
@@ -132,8 +147,54 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
     if (eid.length) [ids addObject:eid];
     for (NSDictionary *part in Array(spec[@"sum"])) [self collect:Dict(part) ids:ids];
 }
++ (void)collectPanel:(NSDictionary *)item ids:(NSMutableOrderedSet *)ids {
+    for (NSString *key in @[@"entity", @"actual_entity", @"indicator_entity", @"progress_entity", @"last_opened_entity"]) {
+        NSString *eid = Str(item[key]);
+        if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
+    }
+    for (NSString *key in @[@"items", @"series"]) {
+        NSUInteger count = 0;
+        for (id child in Array(item[key])) {
+            if (++count > 8) break;
+            // Only one nested level is supported; do not recurse into user data.
+            for (NSString *field in @[@"entity", @"actual_entity", @"last_opened_entity"]) {
+                NSString *eid = Str(Dict(child)[field]);
+                if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
+            }
+        }
+    }
+}
++ (NSNumber *)temperatureTargetForEntity:(HAEntity *)entity direction:(NSInteger)direction step:(NSNumber *)configuredStep {
+    if (!entity.isAvailable || ![@[@"climate", @"water_heater"] containsObject:entity.domain ?: @""]) return nil;
+    NSDictionary *a = entity.attributes;
+    NSNumber *features = Num(a[@"supported_features"]);
+    if (features && !(features.integerValue & 1)) return nil;
+    NSNumber *target = Num(a[@"temperature"]), *lo = Num(a[@"min_temp"]), *hi = Num(a[@"max_temp"]);
+    NSNumber *step = Num(a[@"target_temp_step"]) ?: Num(configuredStep);
+    if (!target || !lo || !hi || lo.doubleValue >= hi.doubleValue || target.doubleValue < lo.doubleValue || target.doubleValue > hi.doubleValue || direction == 0) return nil;
+    double delta = step ? step.doubleValue : ([entity.domain isEqual:@"climate"] ? .5 : 1);
+    if (delta <= 0 || !isfinite(delta)) return nil;
+    double next = MAX(lo.doubleValue, MIN(hi.doubleValue, target.doubleValue + (direction > 0 ? delta : -delta)));
+    return @(round(next * 1000) / 1000);
+}
++ (NSNumber *)lastOpeningInSegments:(NSArray *)segments {
+    NSNumber *last = nil;
+    NSString *previous = nil;
+    for (id value in segments) {
+        NSDictionary *s = Dict(value);
+        NSString *state = Str(s[@"state"]);
+        NSNumber *start = Num(s[@"start"]);
+        if ([previous isEqual:@"off"] && [state isEqual:@"on"] && start && start.doubleValue > 0) last = start;
+        previous = state;
+    }
+    return last;
+}
 + (NSArray<NSString *> *)entityIds:(NSDictionary *)config {
     NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
+    if ([config[@"panel"] boolValue]) {
+        for (NSDictionary *row in Array(config[@"layout"])) for (NSDictionary *item in Array(row[@"items"])) [self collectPanel:item ids:ids];
+        return ids.array;
+    }
     for (NSDictionary *row in Array(config[@"rows"])) for (NSDictionary *cell in Array(row[@"cells"])) {
         [self collect:Dict(cell[@"value"]) ids:ids]; [self collect:Dict(cell[@"secondary"]) ids:ids];
     }

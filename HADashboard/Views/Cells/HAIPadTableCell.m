@@ -22,7 +22,10 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
     return value.length ? ([HATheme colorFromStringOrNil:value] ?: fallback) : fallback;
 }
 
+#import "HAIPadPanelView.inc"
+
 @interface HAIPadTableCell ()
+@property (nonatomic, strong) HAIPadPanelView *panelView;
 @property (nonatomic, copy) NSDictionary *table;
 @property (nonatomic, copy) NSDictionary *entities;
 @property (nonatomic, assign) BOOL needsRebuild;
@@ -31,6 +34,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 @implementation HAIPadTableCell
 + (CGFloat)preferredHeightForSection:(HADashboardConfigSection *)section width:(CGFloat)width {
     NSDictionary *t = section.customProperties[@"ipadTable"];
+    if ([t[@"panel"] boolValue]) return [HAIPadPanelView height:t];
     CGFloat h = 44 + ([t[@"title"] length] ? 28 : 0);
     for (NSDictionary *row in t[@"rows"]) h += RowHeight(row, t[@"appearance"]);
     return MAX(72, h);
@@ -45,6 +49,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 }
 - (void)prepareForReuse {
     [super prepareForReuse];
+    self.panelView = nil;
     self.table = nil;
     self.entities = nil;
     self.needsRebuild = YES;
@@ -91,6 +96,17 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
     if (!self.needsRebuild && CGSizeEqualToSize(size, self.previousSize)) return;
     self.previousSize = size;
     self.needsRebuild = NO;
+    if ([self.table[@"panel"] boolValue]) {
+        if (!self.panelView) {
+            for (UIView *v in self.contentView.subviews) [v removeFromSuperview];
+            self.panelView = [[HAIPadPanelView alloc] initWithFrame:self.contentView.bounds];
+            [self.contentView addSubview:self.panelView];
+        }
+        self.panelView.frame = self.contentView.bounds;
+        [self.panelView update:self.table entities:self.entities];
+        return;
+    }
+    self.panelView = nil;
     for (UIView *v in self.contentView.subviews) [v removeFromSuperview];
     NSDictionary *t = self.table, *a = t[@"appearance"];
     NSArray *rows = t[@"rows"], *headers = t[@"headers"];
