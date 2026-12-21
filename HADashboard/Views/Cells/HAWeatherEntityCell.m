@@ -9,6 +9,7 @@
 #import "HAWeatherHelper.h"
 #import "HAEntityDisplayHelper.h"
 #import "HAHistoryManager.h"
+#import "HAIPadDetails.h"
 
 /// Height for the top section: name + condition symbol + temp + details
 static const CGFloat kTopContentHeight = 90.0;
@@ -85,6 +86,9 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 @property (nonatomic, strong) UILabel *tempLabel;
 @property (nonatomic, strong) UILabel *detailsLabel;
 @property (nonatomic, strong) UILabel *actualTitleLabel;
+@property (nonatomic,copy) NSDictionary *panelProps;
+@property (nonatomic,strong) HAEntity *panelWeatherEntity;
+@property (nonatomic,strong) UITapGestureRecognizer *panelTap;
 @property (nonatomic, strong) UILabel *actualValueLabel;
 @property (nonatomic, strong) NSLayoutConstraint *tempTrailingWithActual;
 @property (nonatomic, strong) NSLayoutConstraint *tempTrailingWithoutActual;
@@ -128,6 +132,9 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 
 + (CGFloat)preferredHeightForConfigItem:(HADashboardConfigItem *)configItem {
     NSDictionary *props = configItem.customProperties;
+    self.panelProps=props;self.panelWeatherEntity=entity;
+    if(!self.panelTap){self.panelTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openPanelWeather:)];[self.contentView addGestureRecognizer:self.panelTap];}
+    self.panelTap.enabled=([props[@"actual_temperature"] isKindOfClass:[NSDictionary class]] || [props[@"forecast_detail_days"] isKindOfClass:[NSNumber class]]);
     BOOL showCurrent, showForecast;
     HAWeatherSectionsFromCustomProperties(props, &showCurrent, &showForecast);
     NSInteger forecastRows = HAWeatherForecastRowsFromCustomProperties(props);
@@ -266,6 +273,9 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     [super configureWithEntity:entity configItem:configItem];
 
     NSDictionary *props = configItem.customProperties;
+    self.panelProps=props;self.panelWeatherEntity=entity;
+    if(!self.panelTap){self.panelTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openPanelWeather:)];[self.contentView addGestureRecognizer:self.panelTap];}
+    self.panelTap.enabled=([props[@"actual_temperature"] isKindOfClass:[NSDictionary class]] || [props[@"forecast_detail_days"] isKindOfClass:[NSNumber class]]);
     BOOL showCurrent, showForecast;
     HAWeatherSectionsFromCustomProperties(props, &showCurrent, &showForecast);
 
@@ -348,6 +358,20 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
     // Fetch and render forecast (skipped entirely when show_forecast: false)
     if (entity && showForecast) {
         [self fetchForecastForEntity:entity];
+    }
+}
+
+- (void)openPanelWeather:(UITapGestureRecognizer *)tap {
+    NSDictionary *actual=[self.panelProps[@"actual_temperature"] isKindOfClass:[NSDictionary class]]?self.panelProps[@"actual_temperature"]:@{};
+    CGPoint p=[tap locationInView:self.contentView];CGRect a=CGRectUnion(self.actualTitleLabel.frame,self.actualValueLabel.frame);
+    if(!self.actualValueLabel.hidden && CGRectContainsPoint(CGRectInset(a,-10,-10),p)){
+        NSString *eid=actual[@"entity"];HAEntity *sensor=[[HAConnectionManager sharedManager] entityForId:eid];
+        NSInteger hours=[actual[@"history_hours"] isKindOfClass:[NSNumber class]]?[actual[@"history_hours"] integerValue]:72;
+        if(eid.length)[HAIPadDetails showHistoryFrom:self.contentView title:@"Фактическая температура" series:@[@{@"entity":eid,@"title":@"Температура",@"unit":sensor.unitOfMeasurement ?: @"°C",@"color":[UIColor orangeColor]}] hours:hours timeZone:self.forecastTimeZone];
+    }else{
+        HAEntity *source=self.forecastEntityId.length?[[HAConnectionManager sharedManager] entityForId:self.forecastEntityId]:self.panelWeatherEntity;
+        NSInteger days=[self.panelProps[@"forecast_detail_days"] isKindOfClass:[NSNumber class]]?[self.panelProps[@"forecast_detail_days"] integerValue]:7;
+        [HAIPadDetails showForecastFrom:self.contentView entity:source days:days timeZone:self.forecastTimeZone];
     }
 }
 

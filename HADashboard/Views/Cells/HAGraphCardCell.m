@@ -497,6 +497,7 @@ static NSArray<UIColor *> *sColorPalette;
     self.unitLabel.textColor = [props[@"unit_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:props[@"unit_color"]] ?: [HATheme secondaryTextColor]) : [HATheme secondaryTextColor];
     self.statsLabel.textColor = [props[@"stats_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:props[@"stats_color"]] ?: [HATheme secondaryTextColor]) : [HATheme secondaryTextColor];
     self.statsLabel.font = [UIFont monospacedDigitSystemFontOfSize:[props[@"stats_font_size"] isKindOfClass:[NSNumber class]] ? MAX(8, MIN(15, [props[@"stats_font_size"] doubleValue])) : 11 weight:UIFontWeightRegular];
+    self.graphView.showsAreaFill = ![props[@"show_area_fill"] isKindOfClass:[NSNumber class]] || [props[@"show_area_fill"] boolValue];
     self.graphView.plotRightInset = [props[@"plot_right_inset"] isKindOfClass:[NSNumber class]] ? MAX(0, MIN(60, [props[@"plot_right_inset"] doubleValue])) : 22;
     self.contentView.backgroundColor = [props[@"background_color"] isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:props[@"background_color"]] ?: [HATheme cellBackgroundColor]) : [HATheme cellBackgroundColor];
     self.nameLabel.hidden = !showTitle;
@@ -542,7 +543,9 @@ static NSArray<UIColor *> *sColorPalette;
     if (live) {
         NSTimeInterval lastTime = [points.lastObject[@"timestamp"] doubleValue];
         NSTimeInterval liveTime = [live[@"timestamp"] doubleValue];
-        if (liveTime > lastTime) [points addObject:live];
+        if (liveTime > lastTime) {
+            NSMutableDictionary *latest=[live mutableCopy];if(liveTime-lastTime>900)latest[@"break_before"]=@YES;[points addObject:latest];
+        }
         else if (liveTime == lastTime) [points replaceObjectAtIndex:points.count - 1 withObject:live];
     }
     if (![self.graphView.dataPoints isEqualToArray:points]) self.graphView.dataPoints = points;

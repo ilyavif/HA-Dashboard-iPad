@@ -53,6 +53,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 @property (nonatomic, assign) NSTimeInterval anchorEndTime;
 @property (nonatomic, assign) CGFloat zoomScale;
 @property (nonatomic, assign) CGSize lastLayoutSize;
+@property (nonatomic, strong) CAShapeLayer *panelGrid;
 @end
 
 @implementation HAGraphView
@@ -77,6 +78,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     self.backgroundColor = [UIColor clearColor];
     self.clipsToBounds = YES;
 
+    _showsAreaFill = YES;
     _lineColor = [UIColor colorWithRed:0.0 green:0.8 blue:0.7 alpha:1.0]; // Teal
     _fillColor = nil; // Will derive from lineColor
     _lineLayers = [NSMutableArray array];
@@ -114,6 +116,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         self.gradientLayer.mask = self.fillMaskLayer;
     }
 
+    self.panelGrid=[CAShapeLayer layer]; self.panelGrid.fillColor=[UIColor clearColor].CGColor; self.panelGrid.lineWidth=.5; [self.layer addSublayer:self.panelGrid];
     // Legend container (hidden until multi-series)
     self.legendContainer = [[UIView alloc] init];
     self.legendContainer.translatesAutoresizingMaskIntoConstraints = NO;
@@ -225,7 +228,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 }
 
 - (CGFloat)graphAreaRightPadding {
-    CGFloat inset = MAX(0.0, MIN(self.plotRightInset, self.bounds.size.width * 0.15));
+    CGFloat inset = MAX(self.bounds.size.width * .05, MIN(self.plotRightInset, self.bounds.size.width * .15));
     if (!self.showAxisLabels) return inset;
     // Additional groups get right axes (35px per group)
     NSUInteger additionalGroups = (self.axisGroups.count > 1) ? (self.axisGroups.count - 1) : 0;
@@ -748,6 +751,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
     // Update colors
     UIColor *fill = self.fillColor ?: [self.lineColor colorWithAlphaComponent:0.3];
+    self.gradientLayer.hidden=!self.showsAreaFill;
     lineLayer.strokeColor = self.lineColor.CGColor;
     self.gradientLayer.colors = @[
         (id)[fill colorWithAlphaComponent:0.5].CGColor,
@@ -794,7 +798,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
     // Build line path
     UIBezierPath *linePath = [UIBezierPath bezierPath];
-    UIBezierPath *fillPath = self.lightweight ? nil : [UIBezierPath bezierPath];
+    UIBezierPath *fillPath = (self.lightweight || !self.showsAreaFill) ? nil : [UIBezierPath bezierPath];
 
     BOOL first = YES;
     CGPoint lastPoint = CGPointZero;
@@ -805,7 +809,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         CGFloat y = insetY + drawH - (CGFloat)((v - minVal) / yRange) * drawH;
         CGPoint p = CGPointMake(x, y);
 
-        if (first) {
+        if (first || [pt[@"break_before"] boolValue]) {
             [linePath moveToPoint:p];
             [fillPath moveToPoint:CGPointMake(x, fillBottom)];
             [fillPath addLineToPoint:p];
@@ -817,20 +821,23 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         lastPoint = p;
     }
 
+    if (!first) [linePath appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(lastPoint.x-1.6,lastPoint.y-1.6,3.2,3.2)]];
     lineLayer.path = linePath.CGPath;
 
-    if (!self.lightweight) {
+    if (!self.lightweight && self.showsAreaFill) {
         [fillPath addLineToPoint:CGPointMake(lastPoint.x, fillBottom)];
         [fillPath closePath];
         self.fillMaskLayer.path = fillPath.CGPath;
     }
 
+    if (!self.showsAreaFill) self.fillMaskLayer.path=nil;
     [self updateAxisLabels];
 }
 
 - (void)updateMultiSeriesPaths {
     if (self.dataSeries.count == 0 || self.lineLayers.count == 0) return;
 
+    self.gradientLayer.hidden=!self.showsAreaFill;
     // Compute per-group min/max ranges (skipping hidden series)
     NSMutableArray<NSMutableDictionary *> *mutableGroups = [NSMutableArray array];
     for (NSDictionary *group in self.axisGroups) {
@@ -915,6 +922,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     if (drawH < 10) drawH = 10;
     CGFloat fillBottom = h - legendH - bottomPad;
 
+    if (!self.showsAreaFill) self.fillMaskLayer.path=nil;
     // Render each series
     for (NSUInteger i = 0; i < self.dataSeries.count && i < self.lineLayers.count; i++) {
         NSDictionary *series = self.dataSeries[i];
@@ -955,7 +963,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                 break;
             }
         }
-        UIBezierPath *fillPath = (isFirstVisible && !self.lightweight) ? [UIBezierPath bezierPath] : nil;
+        UIBezierPath *fillPath = (isFirstVisible && !self.lightweight && self.showsAreaFill) ? [UIBezierPath bezierPath] : nil;
 
         BOOL first = YES;
         CGPoint lastPoint = CGPointZero;
@@ -966,7 +974,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
             CGFloat y = insetY + drawH - (CGFloat)((v - seriesMinVal) / seriesYRange) * drawH;
             CGPoint p = CGPointMake(x, y);
 
-            if (first) {
+            if (first || [pt[@"break_before"] boolValue]) {
                 [linePath moveToPoint:p];
                 [fillPath moveToPoint:CGPointMake(x, fillBottom)];
                 [fillPath addLineToPoint:p];
@@ -978,9 +986,10 @@ static NSDateFormatter *sCachedTimeFmt(void) {
             lastPoint = p;
         }
 
+        if (!first) [linePath appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(lastPoint.x-1.6,lastPoint.y-1.6,3.2,3.2)]];
         lineLayer.path = linePath.CGPath;
 
-        if (isFirstVisible && !self.lightweight) {
+        if (isFirstVisible && !self.lightweight && self.showsAreaFill) {
             // Update gradient for first visible series color
             UIColor *fill = [color colorWithAlphaComponent:0.3];
             self.gradientLayer.colors = @[
@@ -1011,7 +1020,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
 - (void)updateAxisLabels {
     [self removeOldAxisLabels];
-
+    self.panelGrid.path=nil;
     // Skip axis labels entirely on lightweight devices or when disabled
     if (!self.showAxisLabels || self.lightweight) return;
 
@@ -1034,6 +1043,10 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         CGFloat legendH = [self currentLegendHeight];
         CGFloat drawH = h - insetY * 2 - bottomPad - legendH;
         if (drawH < 10) drawH = 10;
+        CGFloat gw=MAX(0,self.bounds.size.width-leftPad-rightPad);
+        UIBezierPath *grid=[UIBezierPath bezierPath];
+        for(NSUInteger i=0;i<5;i++){CGFloat x=leftPad+gw*i/4,y=insetY+drawH*i/4;[grid moveToPoint:CGPointMake(leftPad,y)];[grid addLineToPoint:CGPointMake(leftPad+gw,y)];[grid moveToPoint:CGPointMake(x,insetY)];[grid addLineToPoint:CGPointMake(x,insetY+drawH)];}
+        self.panelGrid.frame=self.bounds; self.panelGrid.strokeColor=[[HATheme tertiaryTextColor] colorWithAlphaComponent:.24].CGColor; self.panelGrid.path=grid.CGPath;
 
         if (self.axisGroups.count > 0) {
             // Multi-axis: render per-group Y axes

@@ -1,0 +1,9 @@
+#import <UIKit/UIKit.h>
+@class HAEntity;
+
+@interface HAIPadDetails : UIViewController
++ (void)showForecastFrom:(UIView *)view entity:(HAEntity *)entity days:(NSInteger)days timeZone:(NSTimeZone *)zone;
++ (void)showHistoryFrom:(UIView *)view title:(NSString *)title series:(NSArray *)series hours:(NSInteger)hours timeZone:(NSTimeZone *)zone;
++ (void)showMonthlyFrom:(UIView *)view title:(NSString *)title entityId:(NSString *)entityId unit:(NSString *)unit color:(UIColor *)color months:(NSInteger)months timeZone:(NSTimeZone *)zone;
++ (void)confirmFrom:(UIView *)view title:(NSString *)title message:(NSString *)message button:(NSString *)button appearance:(NSDictionary *)appearance action:(void (^)(void))action;
+@end

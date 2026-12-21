@@ -1230,7 +1230,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
-        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset"]) {
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill"]) {
             if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
         }
         for (NSString *key in @[@"value_alignment", @"value_color", @"unit_color", @"stats_color", @"background_color"]) {
@@ -1288,7 +1288,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
-        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset"]) {
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill"]) {
             if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
         }
         for (NSString *key in @[@"value_alignment", @"value_color", @"unit_color", @"stats_color", @"background_color"]) {
@@ -1656,7 +1656,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                 for (NSString *key in @[@"forecast_entity", @"forecast_layout", @"time_zone", @"detail_separator", @"detail_color", @"background_color"]) {
                     if ([card[key] isKindOfClass:[NSString class]]) props[key] = card[key];
                 }
-                for (NSString *key in @[@"temperature_font_size", @"forecast_icon_size", @"forecast_font_size", @"detail_font_size", @"detail_single_line", @"show_wind_direction"]) {
+                for (NSString *key in @[@"temperature_font_size", @"forecast_icon_size", @"forecast_font_size", @"detail_font_size", @"detail_single_line", @"show_wind_direction", @"forecast_detail_days"]) {
                     if ([card[key] isKindOfClass:[NSNumber class]]) props[key] = card[key];
                 }
                 if ([card[@"detail_attributes"] isKindOfClass:[NSArray class]]) props[@"detail_attributes"] = card[@"detail_attributes"];

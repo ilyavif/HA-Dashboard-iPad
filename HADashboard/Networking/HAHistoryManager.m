@@ -41,7 +41,7 @@
     [self fetchHistoryForEntityId:entityId
                         startDate:startDate
                           endDate:endDate
-                        maxPoints:100
+                        maxPoints:600
                        completion:completion];
 }
 
@@ -77,7 +77,7 @@
     NSUInteger effectiveMax = (maxPoints == 0) ? 100 : maxPoints;
     long startEpoch = (long)[startDate timeIntervalSince1970];
     long endEpoch = (long)[endDate timeIntervalSince1970];
-    NSString *cacheKey = [NSString stringWithFormat:@"%@_%ld_%ld", entityId, startEpoch, endEpoch];
+    NSString *cacheKey = [NSString stringWithFormat:@"%@_%ld_%ld_%lu", entityId, startEpoch, endEpoch,(unsigned long)effectiveMax];
 
     NSArray *cached = [self.cache objectForKey:cacheKey];
     if (cached) {
@@ -315,13 +315,14 @@
 
     NSMutableArray *points = [NSMutableArray arrayWithCapacity:states.count];
 
+    BOOL gap=NO;
     for (NSDictionary *entry in states) {
         if (![entry isKindOfClass:[NSDictionary class]]) continue;
         NSString *stateStr = entry[@"state"];
-        if (!stateStr || [stateStr isEqualToString:@"unknown"] || [stateStr isEqualToString:@"unavailable"]) continue;
-
-        double value = [stateStr doubleValue];
-        if (value == 0 && ![stateStr isEqualToString:@"0"] && ![stateStr hasPrefix:@"0."]) continue;
+        double value=0;
+        if(![stateStr isKindOfClass:[NSString class]]){gap=YES;continue;}
+        NSScanner *scanner=[NSScanner scannerWithString:stateStr];
+        if(![scanner scanDouble:&value] || !scanner.isAtEnd || !isfinite(value)){gap=YES;continue;}
 
         id rawTime = entry[@"last_changed"];
         if (![rawTime isKindOfClass:[NSString class]]) rawTime = entry[@"last_updated"];
@@ -331,24 +332,29 @@
         NSDate *date = [HADateUtils dateFromISO8601String:timeStr];
         if (!date) continue;
 
-        [points addObject:@{
-            @"value": @(value),
-            @"timestamp": @([date timeIntervalSince1970])
-        }];
+        NSMutableDictionary *point=[@{@"value":@(value),@"timestamp":@([date timeIntervalSince1970])} mutableCopy];
+        if(gap)point[@"break_before"]=@YES;
+        [points addObject:point];
+        gap=NO;
     }
 
     // Downsample to maxPoints for performance on older devices
     if (points.count > maxPoints) {
-        NSMutableArray *sampled = [NSMutableArray arrayWithCapacity:maxPoints];
-        double step = (double)points.count / (double)maxPoints;
-        for (NSUInteger i = 0; i < maxPoints; i++) {
-            NSUInteger idx = (NSUInteger)(i * step);
-            if (idx < points.count) {
-                [sampled addObject:points[idx]];
+        // Preserve actual min/max observations in each window, in time order.
+        if(maxPoints<4)return @[points.firstObject,points.lastObject];
+        NSMutableIndexSet *indices=[NSMutableIndexSet indexSetWithIndex:0]; [indices addIndex:points.count-1];
+        NSUInteger buckets=MAX((NSUInteger)1,(maxPoints-2)/2);
+        for(NSUInteger i=0;i<buckets;i++){
+            NSUInteger a=1+i*(points.count-2)/buckets,b=1+(i+1)*(points.count-2)/buckets;
+            if(a>=b)continue; NSUInteger lo=a,hi=a;
+            for(NSUInteger j=a;j<b;j++){
+                double v=[points[j][@"value"] doubleValue];
+                if(v<[points[lo][@"value"] doubleValue])lo=j;if(v>[points[hi][@"value"] doubleValue])hi=j;
+                if([points[j][@"break_before"] boolValue])[indices addIndex:j];
             }
+            [indices addIndex:lo];[indices addIndex:hi];
         }
-        [sampled addObject:points.lastObject];
-        return [sampled copy];
+        return [points objectsAtIndexes:indices];
     }
 
     return [points copy];

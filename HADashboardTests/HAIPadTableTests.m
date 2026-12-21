@@ -13,6 +13,10 @@
 #import "HAStrings.h"
 #import "HAHistoryManager.h"
 
+@interface HAHistoryManager (Sampling364Testing)
++ (NSArray *)parseHistoryData:(NSData *)data maxPoints:(NSUInteger)maxPoints;
+@end
+
 @interface HAWeatherEntityCell (Weather361Testing)
 - (void)renderForecast:(NSArray *)forecast entity:(HAEntity *)entity;
 - (NSString *)actualTemperatureTextForEntity:(HAEntity *)entity decimals:(NSInteger)decimals;
@@ -277,5 +281,22 @@
     XCTAssertNil([HAIPadTableConfig lastOpeningInSegments:initiallyOpen]);
     NSArray *segments = @[@{@"state": @"off", @"start": @100}, @{@"state": @"on", @"start": @200}, @{@"state": @"off", @"start": @300}, @{@"state": @"unknown", @"start": @400}, @{@"state": @"on", @"start": @500}];
     XCTAssertEqualObjects([HAIPadTableConfig lastOpeningInSegments:segments], @200);
+}
+- (void)testHistorySamplingRetainsRecordedPeaks {
+    NSMutableArray *states=[NSMutableArray array];
+    NSDateFormatter *fmt=[NSDateFormatter new];fmt.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];fmt.timeZone=[NSTimeZone timeZoneForSecondsFromGMT:0];fmt.dateFormat=@"yyyy-MM-dd'T'HH:mm:ss'Z'";
+    for(NSInteger i=0;i<60;i++){
+        NSString *state=i==17?@"79":(i==43?@"28":@"40");
+        [states addObject:@{@"state":state,@"last_changed":[fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:1700000000+i*60]]}];
+    }
+    NSData *json=[NSJSONSerialization dataWithJSONObject:@[states] options:0 error:nil];
+    NSArray *points=[HAHistoryManager parseHistoryData:json maxPoints:12];
+    NSArray *values=[points valueForKey:@"value"];
+    XCTAssertTrue([values containsObject:@79]); XCTAssertTrue([values containsObject:@28]); XCTAssertLessThanOrEqual(points.count,12u);
+}
+- (void)testExpensesMonthlyHistoryConfiguration {
+    NSDictionary *card=@{@"type":@"custom:ipad-expenses",@"resources":@[@{@"name":@"Электричество",@"unit":@"kWh",@"month":@"sensor.month",@"history_months":@6}]};
+    NSDictionary *config=[HAIPadTableConfig normalizeCard:card]; NSDictionary *row=[config[@"rows"] firstObject];
+    XCTAssertEqualObjects(row[@"history_entity"],@"sensor.month"); XCTAssertEqualObjects(row[@"history_months"],@6);
 }
 @end

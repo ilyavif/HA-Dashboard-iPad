@@ -2479,6 +2479,8 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
     // Glance: handled by HAGlanceCardCell's own tap gestures
     if ([ct isEqualToString:@"glance"] || [ct isEqualToString:@"ipad-table"]) return;
 
+    // The tablet weather cell handles forecast and measured-temperature taps itself.
+    if ([ct isEqualToString:@"weather-forecast"] && (item.customProperties[@"actual_temperature"] || item.customProperties[@"forecast_detail_days"])) return;
     // Graph cards: resolve primary entity from section
     if ([ct isEqualToString:@"graph"]) return;
 
