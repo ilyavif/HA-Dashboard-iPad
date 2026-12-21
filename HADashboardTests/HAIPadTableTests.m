@@ -273,7 +273,8 @@
     XCTAssertNil([HAIPadTableConfig temperatureTargetForEntity:[self entity:@"sensor.test" state:@"24" unit:@"°C"] direction:1 step:@1]);
 }
 - (void)testDoorOpeningDoesNotMistakeStartOfHistoryForOpening {
-    XCTAssertNil([HAIPadTableConfig lastOpeningInSegments:@[@{@"state": @"on", @"start": @100}, @{@"state": @"off", @"start": @200}]]);
+    NSArray *initiallyOpen = @[@{@"state": @"on", @"start": @100}, @{@"state": @"off", @"start": @200}];
+    XCTAssertNil([HAIPadTableConfig lastOpeningInSegments:initiallyOpen]);
     NSArray *segments = @[@{@"state": @"off", @"start": @100}, @{@"state": @"on", @"start": @200}, @{@"state": @"off", @"start": @300}, @{@"state": @"unknown", @"start": @400}, @{@"state": @"on", @"start": @500}];
     XCTAssertEqualObjects([HAIPadTableConfig lastOpeningInSegments:segments], @200);
 }
