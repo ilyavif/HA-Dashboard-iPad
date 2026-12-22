@@ -132,9 +132,6 @@ static void HAWeatherSectionsFromCustomProperties(NSDictionary *customProperties
 
 + (CGFloat)preferredHeightForConfigItem:(HADashboardConfigItem *)configItem {
     NSDictionary *props = configItem.customProperties;
-    self.panelProps=props;self.panelWeatherEntity=entity;
-    if(!self.panelTap){self.panelTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openPanelWeather:)];[self.contentView addGestureRecognizer:self.panelTap];}
-    self.panelTap.enabled=([props[@"actual_temperature"] isKindOfClass:[NSDictionary class]] || [props[@"forecast_detail_days"] isKindOfClass:[NSNumber class]]);
     BOOL showCurrent, showForecast;
     HAWeatherSectionsFromCustomProperties(props, &showCurrent, &showForecast);
     NSInteger forecastRows = HAWeatherForecastRowsFromCustomProperties(props);
