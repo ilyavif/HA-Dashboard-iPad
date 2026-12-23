@@ -128,6 +128,7 @@ static NSString *PGateService(HAEntity *e) {
 @property(nonatomic, copy) NSDictionary *spec;
 @property(nonatomic, copy) NSString *entityId;
 @property(nonatomic, strong) UIScrollView *scroll;
+@property(nonatomic, strong) UIView *sheetPanel;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) HAPanelSwitch *power;
 @property(nonatomic, strong) HAPanelSlider *brightness;
@@ -140,10 +141,15 @@ static NSString *PGateService(HAEntity *e) {
 @end
 @implementation HALightPanelSheet
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.view.backgroundColor = Color(@"#202630", [HATheme cellBackgroundColor]);
-    self.preferredContentSize = CGSizeMake(460, 440);
-    self.scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds]; self.scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:self.scroll];
+    [super viewDidLoad]; self.view.backgroundColor=[UIColor clearColor]; self.view.accessibilityViewIsModal=YES;
+    HAPanelButton *backdrop=PButton(self.view,@"",self.view.bounds,[UIColor whiteColor],YES,^{ });
+    __weak typeof(self) weakSelf=self; backdrop.handler=^{[weakSelf dismissViewControllerAnimated:YES completion:nil];};
+    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.60];backdrop.layer.cornerRadius=0;
+    backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;backdrop.accessibilityLabel=@"Закрыть окно";
+    self.sheetPanel=[UIView new]; self.sheetPanel.backgroundColor=Color(@"#202630",[UIColor blackColor]); self.sheetPanel.opaque=YES; self.sheetPanel.layer.cornerRadius=14; self.sheetPanel.clipsToBounds=YES;
+    [self.view addSubview:self.sheetPanel];
+    self.scroll=[[UIScrollView alloc] initWithFrame:self.sheetPanel.bounds]; self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [self.sheetPanel addSubview:self.scroll];
     for (NSString *name in @[HAConnectionManagerEntityDidUpdateNotification, HAConnectionManagerDidConnectNotification, HAConnectionManagerDidDisconnectNotification, HAConnectionManagerDidReceiveAllStatesNotification])
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(stateChanged:) name:name object:nil];
 }
@@ -159,7 +165,11 @@ static NSString *PGateService(HAEntity *e) {
     [self.scroll addSubview:slider]; return slider;
 }
 - (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews]; CGSize size = self.scroll.bounds.size;
+    [super viewDidLayoutSubviews]; CGRect bounds=self.view.bounds;
+    CGFloat sw=MAX(0,MIN(bounds.size.width-32,PSize(self.spec,@"detail_width",460,300,800)));
+    CGFloat sh=MAX(0,MIN(bounds.size.height-32,PSize(self.spec,@"detail_height",440,240,600)));
+    self.sheetPanel.frame=CGRectMake((bounds.size.width-sw)/2,(bounds.size.height-sh)/2,sw,sh);
+    self.scroll.frame=self.sheetPanel.bounds; CGSize size = self.scroll.bounds.size;
     if (size.width < 100 || CGSizeEqualToSize(size,self.lastSize)) return;
     self.lastSize = size;
     for (UIView *v in self.scroll.subviews) [v removeFromSuperview];
@@ -230,11 +240,11 @@ static NSString *PGateService(HAEntity *e) {
 }
 - (void)selectEffect {
     HAEntity *e = PLive(self.entityId); if (![e.domain isEqual:@"light"]) return;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Режим работы" message:nil preferredStyle:UIAlertControllerStyleAlert];
-    NSString *eid = self.entityId;
-    for (NSString *effect in e.effectList) if ([effect isKindOfClass:[NSString class]])
-        [a addAction:[UIAlertAction actionWithTitle:effect style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){ HAEntity *live = PLive(eid); if ([live.domain isEqual:@"light"] && [live.effectList containsObject:effect]) PService(eid,@"turn_on",@{@"effect":effect}); }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]]; [self presentViewController:a animated:YES completion:nil];
+    NSString *eid = self.entityId; NSMutableArray *effects=[NSMutableArray array];
+    for(NSString *effect in e.effectList)if([effect isKindOfClass:[NSString class]])[effects addObject:effect];
+    [HAIPadDetails chooseFrom:self.scroll title:@"Режим работы" choices:effects action:^(NSString *effect){
+        HAEntity *live=PLive(eid); if([live.domain isEqual:@"light"] && [live.effectList containsObject:effect])PService(eid,@"turn_on",@{@"effect":effect});
+    }];
 }
 - (void)applyPreset:(NSDictionary *)p {
     HAEntity *e = PLive(self.entityId); if (![e.domain isEqual:@"light"]) return;
@@ -373,11 +383,34 @@ static NSString *PGateService(HAEntity *e) {
         HAPanelButton *b=PButton(v,@"",v.bounds,fg,PGateService(PLive(eid))!=nil,^{ [weakSelf confirmAction:d view:weakV]; });
         b.backgroundColor=[UIColor clearColor]; b.accessibilityLabel=title;
     } else if ([kind isEqual:@"light"]) {
-        PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(0,3,w,32), e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,28);
-        PLabel(v,title,CGRectMake(2,35,w-4,19),fs,fg,NSTextAlignmentCenter);
-        PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(2,55,w-4,21),fs,muted,NSTextAlignmentCenter);
-        HAPanelButton *b=PButton(v,@"",v.bounds,fg,[PLive(eid).domain isEqual:@"light"],^{ UIViewController *c=PController(weakV); if(c && [PLive(eid).domain isEqual:@"light"]) { HALightPanelSheet *sheet=[HALightPanelSheet new]; sheet.spec=d; sheet.entityId=eid; sheet.modalPresentationStyle=UIModalPresentationFormSheet; [c presentViewController:sheet animated:YES completion:nil]; } });
+        NSString *nightId=PString(d[@"nightlight_entity"]); BOOL combined=nightId.length>0;
+        CGFloat top=combined?MAX(44,h*.59):h;
+        if(combined){
+            PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(4,4,36,top-8),e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,26);
+            PLabel(v,title,CGRectMake(44,4,MAX(0,w-48),top*.48),fs,fg,NSTextAlignmentLeft);
+            PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(44,top*.49,MAX(0,w-48),top*.45),vs*.62,muted,NSTextAlignmentLeft);
+        } else {
+            PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(0,3,w,32), e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,28);
+            PLabel(v,title,CGRectMake(2,35,w-4,19),fs,fg,NSTextAlignmentCenter);
+            PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(2,55,w-4,21),fs,muted,NSTextAlignmentCenter);
+        }
+        HAPanelButton *b=PButton(v,@"",CGRectMake(0,0,w,top),fg,[PLive(eid).domain isEqual:@"light"],^{ UIViewController *c=PController(weakV); if(c && !c.presentedViewController && [PLive(eid).domain isEqual:@"light"]) { HALightPanelSheet *sheet=[HALightPanelSheet new]; sheet.spec=d; sheet.entityId=eid; sheet.modalPresentationStyle=UIModalPresentationOverFullScreen; [c presentViewController:sheet animated:YES completion:nil]; } });
         b.backgroundColor=[UIColor clearColor]; b.accessibilityLabel=title;
+        if(combined){
+            UIView *line=[[UIView alloc] initWithFrame:CGRectMake(6,top,MAX(0,w-12),1)];line.backgroundColor=[fg colorWithAlphaComponent:.20];[v addSubview:line];
+            HAEntity *night=[self entity:nightId]; HAEntity *live=PLive(nightId);
+            CGFloat nh=MAX(0,h-top-1);
+            PIcon(v,@"mdi:weather-night",CGRectMake(5,top+1,28,nh),night.isOn?PColor(d,@"nightlight_on_color",PAmber()):muted,22);
+            PLabel(v,PString(d[@"nightlight_label"]) ?: @"Ночник",CGRectMake(36,top+1,MAX(0,w-89),nh),PSize(d,@"nightlight_font_size",15,10,26),fg,NSTextAlignmentLeft);
+            PSwitch(v,CGRectMake(MAX(0,w-49),top+1,49,nh),night.isOn,live && PSwitchDomain(live),^(BOOL on){
+                HAEntity *now=PLive(nightId); if(!now || !PSwitchDomain(now) || now.isOn==on)return;
+                BOOL confirm=!PNumber(d[@"nightlight_confirm"]) || [PNumber(d[@"nightlight_confirm"]) boolValue];
+                if(confirm){
+                    [HAIPadDetails confirmFrom:weakV title:PString(d[@"nightlight_label"]) ?: @"Ночник" message:on?@"Включить?":@"Выключить?" button:on?@"Включить":@"Выключить" appearance:PDict(weakSelf.config[@"appearance"]) action:^{HAEntity *current=PLive(nightId);if(current && PSwitchDomain(current) && current.isOn!=on)PService(nightId,on?@"turn_on":@"turn_off",nil);}];
+                    weakSelf.dirty=YES;[weakSelf setNeedsLayout];
+                } else PService(nightId,on?@"turn_on":@"turn_off",nil);
+            });
+        }
     } else if ([kind isEqual:@"state"]) {
         PIcon(v,PString(d[@"icon"]),CGRectMake(2,2,35,h-4),PColor(d,@"icon_color",fg),PSize(d,@"icon_size",28,12,44));
         PLabel(v,title,CGRectMake(40,2,MAX(0,w-43),h*.42),fs,fg,NSTextAlignmentLeft);

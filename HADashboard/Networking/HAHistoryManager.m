@@ -252,21 +252,21 @@
 
 #pragma mark - Request Building
 
++ (NSString *)historyTimestampForDate:(NSDate *)date {
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    fmt.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss'Z'";
+    return [fmt stringFromDate:date];
+}
+
 - (NSURLRequest *)requestForEntityId:(NSString *)entityId startDate:(NSDate *)startDate endDate:(NSDate *)endDate minimal:(BOOL)minimal {
     NSString *serverURL = [[HAAuthManager sharedManager] serverURL];
     NSString *token = [[HAAuthManager sharedManager] accessToken];
     if (!serverURL || !token) return nil;
 
-    static NSDateFormatter *fmt;
-    static dispatch_once_t fmtOnce;
-    dispatch_once(&fmtOnce, ^{
-        fmt = [[NSDateFormatter alloc] init];
-        fmt.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss";
-        fmt.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
-        fmt.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
-    });
-    NSString *startStr = [fmt stringFromDate:startDate];
-    NSString *endStr = [fmt stringFromDate:endDate];
+    NSString *startStr = [HAHistoryManager historyTimestampForDate:startDate];
+    NSString *endStr = [HAHistoryManager historyTimestampForDate:endDate];
 
     NSString *urlStr;
     if (minimal) {

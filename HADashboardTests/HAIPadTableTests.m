@@ -12,6 +12,7 @@
 #import "HAWeatherEntityCell.h"
 #import "HAStrings.h"
 #import "HAHistoryManager.h"
+#import "HAIPadDetails.h"
 
 @interface HAHistoryManager (Sampling364Testing)
 + (NSArray *)parseHistoryData:(NSData *)data maxPoints:(NSUInteger)maxPoints;
@@ -295,8 +296,33 @@
     XCTAssertTrue([values containsObject:@79]); XCTAssertTrue([values containsObject:@28]); XCTAssertLessThanOrEqual(points.count,12u);
 }
 - (void)testExpensesMonthlyHistoryConfiguration {
-    NSDictionary *card=@{@"type":@"custom:ipad-expenses",@"resources":@[@{@"name":@"Электричество",@"unit":@"kWh",@"month":@"sensor.month",@"history_months":@6}]};
+    NSDictionary *card=@{@"type":@"custom:ipad-expenses",@"resources":@[@{@"name":@"Электричество",@"unit":@"kWh",@"month":@"sensor.month",@"history_months":@6,@"tariff":@9.32}]};
     NSDictionary *config=[HAIPadTableConfig normalizeCard:card]; NSDictionary *row=[config[@"rows"] firstObject];
-    XCTAssertEqualObjects(row[@"history_entity"],@"sensor.month"); XCTAssertEqualObjects(row[@"history_months"],@6);
+    XCTAssertEqualObjects(row[@"history_entity"],@"sensor.month"); XCTAssertEqualObjects(row[@"history_months"],@6); XCTAssertEqualObjects(row[@"history_tariff"],@9.32);
 }
+- (void)testHistoryRequestTimestampIsExplicitUTC {
+    XCTAssertEqualObjects([HAHistoryManager historyTimestampForDate:[NSDate dateWithTimeIntervalSince1970:0]], @"1970-01-01T00:00:00Z");
+}
+- (void)testCombinedKitchenLightIncludesNightlightDependency {
+    NSDictionary *card=@{@"type":@"custom:ipad-panel",@"layout":@[@{@"height":@100,@"items":@[@{@"kind":@"light",@"entity":@"light.kitchen",@"nightlight_entity":@"light.night"}]}]};
+    NSDictionary *config=[HAIPadTableConfig normalizeCard:card];
+    XCTAssertEqualObjects([HAIPadTableConfig entityIds:config], (@[@"light.kitchen",@"light.night"]));
+}
+- (void)testConfirmationBackdropDismissesWithoutCallingCommand {
+    HAIPadDetails *d=[HAIPadDetails new];
+    [d setValue:@{} forKey:@"confirmation"];
+    [d setValue:@"Открыть ворота?" forKey:@"sheetTitle"];
+    __block NSUInteger commands=0;
+    [d setValue:[^{commands++;} copy] forKey:@"confirmAction"];
+    d.view.frame=CGRectMake(0,0,1024,768);
+    [d viewDidLayoutSubviews];
+    UIView *panel=[d valueForKey:@"panel"];
+    XCTAssertEqualWithAccuracy(CGColorGetAlpha(panel.backgroundColor.CGColor),1,0.001);
+    UIView *hit=[d.view hitTest:CGPointMake(8,8) withEvent:nil];
+    XCTAssertTrue([hit isKindOfClass:[UIButton class]]);
+    [(UIButton *)hit sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [(UIButton *)[panel viewWithTag:102] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    XCTAssertEqual(commands,0u);
+}
+
 @end

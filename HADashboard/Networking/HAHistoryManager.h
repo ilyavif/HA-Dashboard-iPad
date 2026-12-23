@@ -6,6 +6,8 @@
 @interface HAHistoryManager : NSObject
 
 + (instancetype)sharedManager;
+/// Unambiguous UTC timestamp for REST recorder queries.
++ (NSString *)historyTimestampForDate:(NSDate *)date;
 
 /// Fetch numeric history data points for an entity.
 /// Returns array of @{@"value": NSNumber, @"timestamp": NSNumber (epoch)}.

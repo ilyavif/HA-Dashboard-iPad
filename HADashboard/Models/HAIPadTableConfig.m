@@ -87,7 +87,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
                     [cells addObject:@{@"value": value, @"secondary": cost}];
                 }
                 NSString *historyId=Str(r[@"statistics_entity"]) ?: Str(r[@"month"]) ?: Str(Dict(r[@"month"])[@"entity"]) ?: @"";
-                [rows addObject:@{@"name": name, @"icon": Str(r[@"icon"]) ?: @"", @"icon_color": Str(r[@"icon_color"]) ?: @"#FFFFFF", @"cells": cells, @"history_entity":historyId, @"history_unit":unit ?: @"", @"history_months":Num(r[@"history_months"]) ?: @6}];
+                [rows addObject:@{@"name": name, @"icon": Str(r[@"icon"]) ?: @"", @"icon_color": Str(r[@"icon_color"]) ?: @"#FFFFFF", @"cells": cells, @"history_entity":historyId, @"history_unit":unit ?: @"", @"history_months":Num(r[@"history_months"]) ?: @6, @"history_tariff":tariff ?: [NSNull null], @"history_cost_color":Str(r[@"cost_color"]) ?: a[@"cost_color"]}];
             }
             NSMutableArray *totalCells = [NSMutableArray array];
             for (NSUInteger i = 0; i < periods.count; i++) {
@@ -149,7 +149,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
     for (NSDictionary *part in Array(spec[@"sum"])) [self collect:Dict(part) ids:ids];
 }
 + (void)collectPanel:(NSDictionary *)item ids:(NSMutableOrderedSet *)ids {
-    for (NSString *key in @[@"entity", @"actual_entity", @"indicator_entity", @"progress_entity", @"last_opened_entity"]) {
+    for (NSString *key in @[@"entity", @"actual_entity", @"indicator_entity", @"progress_entity", @"last_opened_entity", @"nightlight_entity"]) {
         NSString *eid = Str(item[key]);
         if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
     }

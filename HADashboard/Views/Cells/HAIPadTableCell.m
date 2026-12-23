@@ -143,7 +143,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
             if(row[@"history_entity"]){
                 __weak UIView *anchor=self.contentView;
                 HAPanelButton *tap=PButton(self.contentView,@"",CGRectMake(pad,y,leading,h),muted,YES,^{
-                    [HAIPadDetails showMonthlyFrom:anchor title:[NSString stringWithFormat:@"%@ · по месяцам",row[@"name"]] entityId:row[@"history_entity"] unit:row[@"history_unit"] color:Color(row[@"icon_color"],muted) months:[row[@"history_months"] integerValue] timeZone:[NSTimeZone timeZoneWithName:@"Europe/Moscow"]];
+                    [HAIPadDetails showMonthlyFrom:anchor title:[NSString stringWithFormat:@"%@ · по месяцам",row[@"name"]] entityId:row[@"history_entity"] unit:row[@"history_unit"] color:Color(row[@"icon_color"],muted) tariff:[row[@"history_tariff"] isKindOfClass:[NSNumber class]]?row[@"history_tariff"]:nil costColor:Color(row[@"history_cost_color"],PGreen()) months:[row[@"history_months"] integerValue] timeZone:[NSTimeZone timeZoneWithName:@"Europe/Moscow"]];
                 });
                 tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=row[@"name"];
             }

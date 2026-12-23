@@ -1025,7 +1025,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     if (!self.showAxisLabels || self.lightweight) return;
 
     UIFont *axisFont = [UIFont systemFontOfSize:9];
-    UIColor *axisColor = [HATheme tertiaryTextColor];
+    UIColor *axisColor = self.axisTextColor ?: [HATheme tertiaryTextColor];
     BOOL isTimeline = (self.timelineData.count > 0);
 
     double minTime = self.currentMinTime;
@@ -1046,7 +1046,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         CGFloat gw=MAX(0,self.bounds.size.width-leftPad-rightPad);
         UIBezierPath *grid=[UIBezierPath bezierPath];
         for(NSUInteger i=0;i<5;i++){CGFloat x=leftPad+gw*i/4,y=insetY+drawH*i/4;[grid moveToPoint:CGPointMake(leftPad,y)];[grid addLineToPoint:CGPointMake(leftPad+gw,y)];[grid moveToPoint:CGPointMake(x,insetY)];[grid addLineToPoint:CGPointMake(x,insetY+drawH)];}
-        self.panelGrid.frame=self.bounds; self.panelGrid.strokeColor=[[HATheme tertiaryTextColor] colorWithAlphaComponent:.24].CGColor; self.panelGrid.path=grid.CGPath;
+        self.panelGrid.frame=self.bounds; self.panelGrid.strokeColor=[axisColor colorWithAlphaComponent:.24].CGColor; self.panelGrid.path=grid.CGPath;
 
         if (self.axisGroups.count > 0) {
             // Multi-axis: render per-group Y axes

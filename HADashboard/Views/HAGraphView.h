@@ -44,6 +44,8 @@
 
 /// Show axis labels (time on bottom, values on left). Default NO.
 @property (nonatomic, assign) BOOL showAxisLabels;
+/// Optional explicit axis color for dark popup cards.
+@property (nonatomic, strong) UIColor *axisTextColor;
 
 /// Optional card precision override; nil preserves unit-specific/default precision.
 @property (nonatomic, copy) NSNumber *displayDecimals;

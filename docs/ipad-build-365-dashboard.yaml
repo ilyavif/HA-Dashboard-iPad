@@ -1,0 +1,321 @@
+title: iPad — Дом
+views:
+  - title: Главная
+    path: home
+    icon: mdi:home
+    type: sections
+    max_columns: 3
+    dense_section_placement: false
+    sections:
+      - type: grid
+        column_span: 1
+        cards:
+          - type: weather-forecast
+            entity: weather.forecast_home_assistant
+            name: Погода
+            show_current: true
+            show_forecast: true
+            forecast_type: daily
+            forecast_slots: 3
+            forecast_detail_days: 7
+            forecast_layout: horizontal
+            forecast_icon_size: 26
+            forecast_font_size: 14
+            temperature_font_size: 36
+            time_zone: Europe/Moscow
+            actual_temperature:
+              entity: sensor.bosch_sensors_outdoor_temperature
+              label: Факт
+              history_hours: 72
+              font_size: 36
+              label_font_size: 12
+              decimals: 1
+            detail_attributes:
+              - humidity
+              - wind_speed
+              - pressure
+            detail_labels:
+              humidity: Вл.
+              wind_speed: Вет.
+              pressure: Давл.
+            detail_single_line: true
+            detail_font_size: 12
+            detail_separator: ' · '
+            show_wind_direction: false
+            detail_trends:
+              humidity:
+                minutes: 60
+                threshold: 2
+              wind_speed:
+                minutes: 60
+                threshold: 2
+              pressure:
+                minutes: 180
+                threshold: 1
+            grid_options:
+              columns: 12
+              rows: auto
+          - type: custom:ipad-expenses
+            title: Расходы
+            headers:
+              - Сегодня
+              - За месяц
+            total_label: Итого
+            resources:
+              - name: Электричество
+                icon: mdi:flash
+                icon_color: '#FBBF24'
+                unit: kWh
+                unit_label: кВт·ч
+                tariff: 9.32
+                today: sensor.kukhnia_gaz_meter_elektroenergiia_den
+                month: sensor.kukhnia_gaz_meter_elektroenergiia_mesiats
+                history_months: 6
+              - name: Газ
+                icon: mdi:fire
+                icon_color: '#FB923C'
+                unit: m³
+                tariff: 9.39
+                today: sensor.gaz_za_segodnia
+                month: sensor.gaz_za_mesiats
+                history_months: 6
+              - name: Вода
+                icon: mdi:water
+                icon_color: '#38BDF8'
+                unit: m³
+                history_months: 6
+            appearance:
+              decimals: 0
+              show_resource_names: false
+              horizontal_dividers: true
+              vertical_dividers: true
+              icon_size: 30
+              value_font_size: 26
+              unit_font_size: 13
+              cost_font_size: 20
+              cost_unit_font_size: 12
+              title_font_size: 16
+              header_font_size: 13
+              resource_name_font_size: 12
+              row_padding: 7
+              value_color: '#FFFFFF'
+              cost_color: '#86EFAC'
+            grid_options:
+              columns: 12
+              rows: auto
+          - type: custom:ipad-graph
+            entities:
+              - entity: sensor.kukhnia_gaz_meter_electricity_power
+                color: '#FBBF24'
+            hours_to_show: 24
+            decimals: 0
+            show_title: false
+            value_alignment: right
+            value_font_size: 40
+            unit_font_size: 19
+            value_color: '#FBBF24'
+            unit_color: '#FBBF24'
+            stats_font_size: 10
+            plot_right_inset: 22
+            time_zone: Europe/Moscow
+            show:
+              extrema: true
+              average: true
+            grid_options:
+              columns: 12
+              rows: 3
+      - type: grid
+        column_span: 2
+        cards:
+          - type: clock
+            clock_style: digital
+            clock_size: large
+            clock_font_size: 68
+            date_font_size: 21
+            time_format: '24'
+            time_zone: Europe/Moscow
+            show_seconds: false
+            date_format:
+              - weekday-long
+              - day-numeric
+              - month-long
+            grid_options:
+              columns: 24
+              rows: 2
+          - type: custom:ipad-panel
+            appearance:
+              padding: 8
+              gap: 6
+              confirmation_width: 520
+              confirmation_height: 270
+              confirmation_font_size: 24
+              time_zone: Europe/Moscow
+            layout:
+              - height: 44
+                items:
+                  - kind: header
+                    logo: Buderus
+                    logo_background: '#075BAA'
+                    logo_color: '#FFFFFF'
+                    logo_font_size: 25
+                    logo_width: 150
+                    entity: sensor.bosch_sensors_health_status
+                    indicator_entity: binary_sensor.bosch_sensors_flamestatus
+                    indicator_on_color: '#86EFAC'
+                    indicator_off_color: '#808895'
+                    state_labels:
+                      ok: Всё в норме
+                    state_colors:
+                      ok: '#86EFAC'
+              - height: 140
+                items:
+                  - kind: thermostat
+                    title: Отопление
+                    entity: climate.heating_circuit_hc1_hc1
+                    actual_entity: ''
+                    icon: mdi:thermometer
+                    icon_color: '#FB923C'
+                    unit: °C
+                    decimals: 1
+                    target_decimals: 1
+                    value_font_size: 38
+                    button_font_size: 40
+                    button_height: 72
+                    button_width: 72
+                    step: 0.5
+                    background_color: '#454C59'
+                  - kind: thermostat
+                    title: Горячая вода
+                    entity: water_heater.water_heater_dhw1_dhw1
+                    actual_entity: ''
+                    icon: mdi:water-thermometer
+                    icon_color: '#FBBF24'
+                    unit: °C
+                    decimals: 1
+                    target_decimals: 0
+                    value_font_size: 38
+                    button_font_size: 40
+                    button_height: 72
+                    button_width: 72
+                    step: 1
+                    background_color: '#454C59'
+              - height: 126
+                items:
+                  - kind: graph
+                    hours_to_show: 12
+                    max_points: 1000
+                    show_area_fill: false
+                    legend_font_size: 14
+                    axis_decimals: 0
+                    plot_right_inset: 20
+                    unit: °C
+                    series:
+                      - title: Подача
+                        entity: sensor.smart_2_0_smart_2_0_podacha
+                        color: '#F87171'
+                      - title: Обратка
+                        entity: sensor.smart_2_0_smart_2_0_obratka
+                        color: '#60A5FA'
+            grid_options:
+              columns: 24
+              rows: auto
+          - type: custom:ipad-panel
+            appearance:
+              padding: 8
+              gap: 6
+              confirmation_width: 520
+              confirmation_height: 270
+              confirmation_font_size: 24
+              time_zone: Europe/Moscow
+            layout:
+              - height: 100
+                items:
+                  - kind: progress
+                    title: Посудомойка
+                    entity: sensor.bosch_dishwasher_operation_state
+                    progress_entity: sensor.bosch_dishwasher_program_progress
+                    icon: mdi:dishwasher
+                    progress_color: '#60A5FA'
+                    state_labels:
+                      ready: Готова
+                      run: Работает
+                      running: Работает
+                      finished: Завершена
+                    active_states:
+                      - run
+                      - running
+                    weight: 1
+                    background_color: '#454C59'
+                  - kind: doors
+                    weight: 1.15
+                    background_color: '#454C59'
+                    items:
+                      - title: Дверь 1
+                        entity: binary_sensor.lumi_lumi_sensor_magnet_otkrytie
+                        last_opened_entity: ''
+                        history_hours: 168
+                        date_format: dd.MM HH:mm
+                        today_date_format: HH:mm
+                        font_size: 17
+                        detail_font_size: 15
+                        animate: true
+                        open_color: '#FBBF24'
+                        closed_color: '#86EFAC'
+                      - title: Дверь 2
+                        entity: binary_sensor.dom_vne_doma_door_2_otkrytie
+                        last_opened_entity: ''
+                        history_hours: 168
+                        date_format: dd.MM HH:mm
+                        today_date_format: HH:mm
+                        font_size: 17
+                        detail_font_size: 15
+                        animate: true
+                        open_color: '#FBBF24'
+                        closed_color: '#86EFAC'
+              - height: 100
+                items:
+                  - kind: switches
+                    title: Лестница
+                    weight: 1.5
+                    background_color: '#454C59'
+                    items:
+                      - title: Ночной режим
+                        entity: switch.podsvetka_lestnitsa_sonoff_1002587b3c_1
+                      - title: Подсветка
+                        entity: switch.podsvetka_lestnitsa_sonoff_1002587b3c_2
+                  - kind: action
+                    title: Ворота
+                    icon: mdi:gate
+                    entity: switch.vorota_sonoff_10007cacae
+                    confirm_title: Открыть ворота?
+                    confirm_message: Команда открытия будет передана в Home Assistant.
+                    weight: 0.9
+                    background_color: '#454C59'
+                  - kind: light
+                    title: Свет кухни
+                    icon: mdi:ceiling-light
+                    entity: light.kukhnia_kukhnia_svet
+                    temperature_presets: [min, 4000, 5200, max]
+                    on_color: '#FBBF24'
+                    nightlight_entity: light.kukhnia_kukhnia_svet_nightlight
+                    nightlight_label: Ночник
+                    nightlight_font_size: 15
+                    nightlight_confirm: true
+                    detail_width: 460
+                    detail_height: 440
+                    weight: 1.9
+                    background_color: '#454C59'
+            grid_options:
+              columns: 24
+              rows: auto
+  - title: Камеры
+    path: cameras
+    icon: mdi:cctv
+    type: masonry
+    cards:
+      - type: picture-entity
+        entity: camera.cam9_mainstream
+        name: Камера 9
+        camera_view: live
+        show_name: true
+        show_state: false

@@ -20,6 +20,10 @@ static CGFloat DetailSize(NSDictionary *d, NSString *key, CGFloat def, CGFloat l
     NSNumber *n=[d[key] isKindOfClass:[NSNumber class]] ? d[key] : nil;
     return n && isfinite(n.doubleValue) ? MAX(lo,MIN(hi,n.doubleValue)) : def;
 }
+static UIColor *DetailBackground(void) { return [UIColor colorWithRed:.13 green:.16 blue:.20 alpha:1]; }
+static UIColor *DetailForeground(void) { return [UIColor colorWithWhite:.96 alpha:1]; }
+static UIColor *DetailMuted(void) { return [UIColor colorWithRed:.74 green:.79 blue:.86 alpha:1]; }
+static UIColor *DetailGreen(void) { return [UIColor colorWithRed:.53 green:.94 blue:.67 alpha:1]; }
 static UILabel *DetailLabel(NSString *text, CGFloat size, UIColor *color) {
     UILabel *label=[UILabel new]; label.text=text; label.font=[UIFont systemFontOfSize:size weight:UIFontWeightMedium]; label.textColor=color; label.textAlignment=NSTextAlignmentCenter; label.numberOfLines=0; return label;
 }
@@ -42,55 +46,98 @@ static NSDate *StatDate(id raw) {
 @property(nonatomic,copy) NSString *message;
 @property(nonatomic,copy) NSString *confirmButton;
 @property(nonatomic,copy) void (^confirmAction)(void);
+@property(nonatomic,copy) NSArray<NSString *> *choices;
+@property(nonatomic,copy) void (^choiceAction)(NSString *);
+@property(nonatomic,assign) BOOL closing;
+@property(nonatomic,strong) NSNumber *tariff;
+@property(nonatomic,strong) UIColor *costColor;
+@property(nonatomic,assign) BOOL firstMonthPartial;
 @end
 @implementation HAIPadDetails
 + (instancetype)openFrom:(UIView *)view title:(NSString *)title {
     UIViewController *c=DetailPresenter(view); if(!c)return nil;
-    HAIPadDetails *d=[self new]; d.sheetTitle=title; d.modalPresentationStyle=UIModalPresentationFormSheet; d.preferredContentSize=CGSizeMake(650,470);
+    HAIPadDetails *d=[self new]; d.sheetTitle=title; d.modalPresentationStyle=UIModalPresentationOverFullScreen; d.preferredContentSize=CGSizeMake(650,470);
     [c presentViewController:d animated:YES completion:nil]; (void)d.view; return d;
 }
 - (UIButton *)button:(NSString *)title action:(SEL)action {
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; [b setTitle:title forState:UIControlStateNormal]; b.titleLabel.font=[UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]; b.backgroundColor=[[HATheme primaryTextColor] colorWithAlphaComponent:.09]; b.layer.cornerRadius=9; [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; [b setTitle:title forState:UIControlStateNormal]; b.titleLabel.font=[UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]; b.backgroundColor=[UIColor colorWithRed:.23 green:.28 blue:.35 alpha:1]; [b setTitleColor:DetailForeground() forState:UIControlStateNormal]; b.layer.cornerRadius=9; [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=self.confirmation ? [[UIColor blackColor] colorWithAlphaComponent:.60] : [HATheme cellBackgroundColor];
-    self.panel=[UIView new]; self.panel.backgroundColor=[HATheme cellBackgroundColor]; self.panel.layer.cornerRadius=14; self.panel.clipsToBounds=YES; [self.view addSubview:self.panel];
+    self.view.backgroundColor=[UIColor clearColor];
+    self.view.accessibilityViewIsModal=YES;
+    UIButton *backdrop=[UIButton buttonWithType:UIButtonTypeCustom]; backdrop.frame=self.view.bounds;
+    backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.60];
+    backdrop.accessibilityLabel=@"Закрыть окно";
+    [backdrop addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:backdrop];
+    self.panel=[UIView new]; self.panel.backgroundColor=DetailBackground(); self.panel.opaque=YES;
+    self.panel.layer.cornerRadius=14; self.panel.clipsToBounds=YES; [self.view addSubview:self.panel];
     self.body=[UIView new]; [self.panel addSubview:self.body];
-    UILabel *title=DetailLabel(self.sheetTitle, self.confirmation ? DetailSize(self.confirmation,@"confirmation_font_size",24,16,36) : 23,[HATheme primaryTextColor]); title.tag=100; [self.panel addSubview:title];
+    UILabel *title=DetailLabel(self.sheetTitle, self.confirmation ? DetailSize(self.confirmation,@"confirmation_font_size",24,16,36) : 23,DetailForeground()); title.tag=100; [self.panel addSubview:title];
     if(self.confirmation){
-        UILabel *message=DetailLabel(self.message,DetailSize(self.confirmation,@"confirmation_font_size",24,16,36)*.8,[HATheme primaryTextColor]); message.tag=103; [self.body addSubview:message];
+        UILabel *message=DetailLabel(self.message,DetailSize(self.confirmation,@"confirmation_font_size",24,16,36)*.8,DetailForeground()); message.tag=103; [self.body addSubview:message];
         UIButton *cancel=[self button:@"Отмена" action:@selector(close)]; cancel.tag=101; [self.panel addSubview:cancel];
-        UIButton *ok=[self button:self.confirmButton ?: @"Подтвердить" action:@selector(confirmed)]; ok.tag=102; [self.panel addSubview:ok];
+        UIButton *ok=[self button:self.confirmButton ?: @"Подтвердить" action:@selector(confirmed)]; ok.backgroundColor=[UIColor colorWithRed:.10 green:.38 blue:.68 alpha:1]; ok.tag=102; [self.panel addSubview:ok];
     } else {
         UIButton *done=[self button:@"Готово" action:@selector(close)]; done.tag=101; [self.panel addSubview:done];
-        self.notice=DetailLabel(@"Загрузка…",18,[HATheme secondaryTextColor]); [self.body addSubview:self.notice];
+        self.notice=DetailLabel(@"Загрузка…",18,DetailMuted()); [self.body addSubview:self.notice];
     }
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews]; CGRect b=self.view.bounds;
     if(self.confirmation) {
-        CGFloat w=MIN(b.size.width-24,DetailSize(self.confirmation,@"confirmation_width",460,300,800)),h=MIN(b.size.height-24,DetailSize(self.confirmation,@"confirmation_height",240,180,480));
+        CGFloat w=MIN(b.size.width-24,DetailSize(self.confirmation,@"confirmation_width",520,300,800)),h=MIN(b.size.height-24,DetailSize(self.confirmation,@"confirmation_height",270,180,480));
         self.panel.frame=CGRectMake((b.size.width-w)/2,(b.size.height-h)/2,w,h);
         [self.panel viewWithTag:100].frame=CGRectMake(12,10,w-24,54);
         self.body.frame=CGRectMake(16,65,w-32,MAX(10,h-135)); [self.body viewWithTag:103].frame=self.body.bounds;
         CGFloat bw=(w-36)/2; [self.panel viewWithTag:101].frame=CGRectMake(12,h-60,bw,48); [self.panel viewWithTag:102].frame=CGRectMake(24+bw,h-60,bw,48);
         return;
     }
-    self.panel.frame=b; CGFloat w=b.size.width; [self.panel viewWithTag:100].frame=CGRectMake(12,10,MAX(0,w-118),50); [self.panel viewWithTag:101].frame=CGRectMake(w-98,12,86,44);
-    self.body.frame=CGRectMake(12,68,MAX(0,w-24),MAX(0,b.size.height-80)); self.notice.frame=self.body.bounds; self.graph.frame=self.body.bounds;
+    CGSize preferred=self.preferredContentSize;
+    CGFloat w=MAX(0,MIN(b.size.width-32,preferred.width>0?preferred.width:650));
+    CGFloat h=MAX(0,MIN(b.size.height-32,preferred.height>0?preferred.height:470));
+    self.panel.frame=CGRectMake((b.size.width-w)/2,(b.size.height-h)/2,w,h); [self.panel viewWithTag:100].frame=CGRectMake(12,10,MAX(0,w-118),50); [self.panel viewWithTag:101].frame=CGRectMake(w-98,12,86,44);
+    self.body.frame=CGRectMake(12,68,MAX(0,w-24),MAX(0,h-80)); self.notice.frame=self.body.bounds; self.graph.frame=self.body.bounds;
     if(self.monthly) [self layoutMonthly];
     UIView *forecast=[self.body viewWithTag:104]; if(forecast) forecast.frame=self.body.bounds;
+    UIScrollView *choices=(UIScrollView *)[self.body viewWithTag:105]; if(choices){
+        choices.frame=self.body.bounds;
+        CGFloat y=0; for(UIView *button in choices.subviews) if([button isKindOfClass:[UIButton class]]){button.frame=CGRectMake(4,y,MAX(0,choices.bounds.size.width-8),46);y+=52;}
+        choices.contentSize=CGSizeMake(choices.bounds.size.width,y);
+    }
 }
-- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (void)confirmed { void (^a)(void)=self.confirmAction; self.confirmAction=nil; [self dismissViewControllerAnimated:YES completion:^{if(a)a();}]; }
+- (void)close {
+    if(self.closing)return; self.closing=YES; self.confirmAction=nil; self.choiceAction=nil;
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)confirmed {
+    if(self.closing)return; self.closing=YES;
+    void (^a)(void)=self.confirmAction; self.confirmAction=nil;
+    [self dismissViewControllerAnimated:YES completion:^{if(a)a();}];
+}
+- (void)choose:(UIButton *)sender {
+    if(self.closing || sender.tag<0 || (NSUInteger)sender.tag>=self.choices.count)return;
+    self.closing=YES; NSString *choice=self.choices[sender.tag];
+    void (^action)(NSString *)=self.choiceAction; self.choiceAction=nil;
+    [self dismissViewControllerAnimated:YES completion:^{if(action)action(choice);}];
+}
++ (void)chooseFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices action:(void (^)(NSString *))action {
+    HAIPadDetails *d=[self openFrom:view title:title]; if(!d)return;
+    d.choices=[choices copy]; d.choiceAction=action; d.notice.hidden=YES;
+    d.preferredContentSize=CGSizeMake(460,MIN(510,MAX(220,100+52*choices.count)));
+    UIScrollView *list=[UIScrollView new]; list.tag=105;
+    for(NSUInteger i=0;i<choices.count;i++){UIButton *b=[d button:choices[i] action:@selector(choose:)];b.tag=(NSInteger)i;[list addSubview:b];}
+    [d.body addSubview:list]; [d.view setNeedsLayout];
+}
 + (void)confirmFrom:(UIView *)view title:(NSString *)title message:(NSString *)message button:(NSString *)button appearance:(NSDictionary *)appearance action:(void (^)(void))action {
     UIViewController *c=DetailPresenter(view); if(!c)return;
     HAIPadDetails *d=[self new]; d.sheetTitle=title; d.message=message; d.confirmButton=button; d.confirmAction=action; d.confirmation=appearance ?: @{}; d.modalPresentationStyle=UIModalPresentationOverFullScreen; [c presentViewController:d animated:YES completion:nil];
 }
 + (void)showForecastFrom:(UIView *)view entity:(HAEntity *)entity days:(NSInteger)days timeZone:(NSTimeZone *)zone {
     if(!entity)return; HAIPadDetails *d=[self openFrom:view title:@"Прогноз погоды"]; if(!d)return;
-    d.preferredContentSize=CGSizeMake(580,510);
+    d.preferredContentSize=CGSizeMake(580,510); [d.view setNeedsLayout];
     [HAWeatherHelper fetchForecastForEntity:entity forecastType:@"daily" completion:^(NSArray *forecast,NSError *error){
         dispatch_async(dispatch_get_main_queue(),^{
             NSInteger count=MIN(MAX(1,MIN(7,days)),(NSInteger)forecast.count);
@@ -102,12 +149,12 @@ static NSDate *StatDate(id raw) {
                 NSDate *date=StatDate(p[@"datetime"]); NSString *day=date?[f stringFromDate:date]:@"—"; NSNumber *high=[p[@"temperature"] isKindOfClass:[NSNumber class]]?p[@"temperature"]:nil,*low=[p[@"templow"] isKindOfClass:[NSNumber class]]?p[@"templow"]:nil;
                 NSString *temp=high?[NSString stringWithFormat:@"%.0f°",high.doubleValue]:@"—"; if(low)temp=[temp stringByAppendingFormat:@" / %.0f°",low.doubleValue];
                 UIStackView *row=[UIStackView new]; row.axis=UILayoutConstraintAxisHorizontal; row.distribution=UIStackViewDistributionFillEqually;
-                [row addArrangedSubview:DetailLabel(day,17,[HATheme primaryTextColor])];
+                [row addArrangedSubview:DetailLabel(day,17,DetailForeground())];
                 NSString *glyph=[HAIconMapper glyphForIconName:[HAWeatherHelper mdiIconNameForCondition:p[@"condition"]]];
-                UILabel *icon=DetailLabel(glyph ?: @"—",26,[HATheme primaryTextColor]); if(glyph.length)icon.font=[HAIconMapper mdiFontOfSize:26]; [row addArrangedSubview:icon];
-                [row addArrangedSubview:DetailLabel(temp,22,[HATheme primaryTextColor])]; [stack addArrangedSubview:row];
+                UILabel *icon=DetailLabel(glyph ?: @"—",26,DetailForeground()); if(glyph.length)icon.font=[HAIconMapper mdiFontOfSize:26]; [row addArrangedSubview:icon];
+                [row addArrangedSubview:DetailLabel(temp,22,DetailForeground())]; [stack addArrangedSubview:row];
             }
-            if(count<days)[stack addArrangedSubview:DetailLabel([NSString stringWithFormat:@"Доступно дней: %ld",(long)count],14,[HATheme secondaryTextColor])];
+            if(count<days)[stack addArrangedSubview:DetailLabel([NSString stringWithFormat:@"Доступно дней: %ld",(long)count],14,DetailMuted())];
             [d.body addSubview:stack]; [d.view setNeedsLayout];
         });
     }];
@@ -128,30 +175,38 @@ static NSDate *StatDate(id raw) {
     }
     dispatch_group_notify(group,dispatch_get_main_queue(),^{
         if(!results.count){d.notice.text=@"Нет данных за выбранный период";return;}
-        d.notice.hidden=YES; d.graph=[[HAGraphView alloc] initWithFrame:d.body.bounds]; d.graph.showAxisLabels=YES; d.graph.inspectionEnabled=YES; d.graph.displayTimeZone=zone; d.graph.axisTimeFormat=hours>24?@"dd.MM HH:mm":@"HH:mm"; d.graph.showsAreaFill=NO; d.graph.dataSeries=results; [d.body addSubview:d.graph]; [d.view setNeedsLayout];
+        d.notice.hidden=YES; d.graph=[[HAGraphView alloc] initWithFrame:d.body.bounds]; d.graph.showAxisLabels=YES; d.graph.axisTextColor=DetailMuted(); d.graph.inspectionEnabled=YES; d.graph.displayTimeZone=zone; d.graph.axisTimeFormat=hours>24?@"dd.MM HH:mm":@"HH:mm"; d.graph.showsAreaFill=NO; d.graph.dataSeries=results; [d.body addSubview:d.graph]; [d.view setNeedsLayout];
     });
 }
-+ (void)showMonthlyFrom:(UIView *)view title:(NSString *)title entityId:(NSString *)entityId unit:(NSString *)unit color:(UIColor *)color months:(NSInteger)months timeZone:(NSTimeZone *)zone {
++ (void)showMonthlyFrom:(UIView *)view title:(NSString *)title entityId:(NSString *)entityId unit:(NSString *)unit color:(UIColor *)color tariff:(NSNumber *)tariff costColor:(UIColor *)costColor months:(NSInteger)months timeZone:(NSTimeZone *)zone {
     HAIPadDetails *d=[self openFrom:view title:title]; if(!d)return;
     if(!entityId.length){d.notice.text=@"Датчик ещё не настроен";return;}
     months=MAX(1,MIN(12,months)); NSCalendar *cal=[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; cal.timeZone=zone ?: [NSTimeZone localTimeZone];
     NSDate *now=[NSDate date]; NSDateComponents *c=[cal components:NSCalendarUnitYear|NSCalendarUnitMonth fromDate:now]; c.day=1;
     NSDate *monthStart=[cal dateFromComponents:c]; NSDateComponents *delta=[NSDateComponents new]; delta.month=1-months; NSDate *start=[cal dateByAddingComponents:delta toDate:monthStart options:0];
     NSDateFormatter *iso=[NSDateFormatter new]; iso.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; iso.timeZone=[NSTimeZone timeZoneForSecondsFromGMT:0]; iso.dateFormat=@"yyyy-MM-dd'T'HH:mm:ss'Z'";
-    NSDictionary *cmd=@{@"type":@"recorder/statistics_during_period",@"start_time":[iso stringFromDate:start],@"end_time":[iso stringFromDate:now],@"statistic_ids":@[entityId],@"period":@"month",@"types":@[@"change"]};
+    // Ask HA to convert its stored statistics, not the current entity's live unit.
+    // The returned values are never rescaled based on the magnitude of an outlier.
+    NSMutableDictionary *cmd=[@{@"type":@"recorder/statistics_during_period",@"start_time":[iso stringFromDate:start],@"end_time":[iso stringFromDate:now],@"statistic_ids":@[entityId],@"period":@"month",@"types":@[@"change"]} mutableCopy];
+    if([unit isEqual:@"kWh"])cmd[@"units"]=@{@"energy":@"kWh"};
+    if([unit isEqual:@"m³"])cmd[@"units"]=@{@"volume":@"m³"};
+    d.tariff=([tariff isKindOfClass:[NSNumber class]] && isfinite(tariff.doubleValue) && tariff.doubleValue>=0)?tariff:nil;
+    d.costColor=costColor ?: DetailGreen();
     [[HAConnectionManager sharedManager] sendCommand:cmd completion:^(id result,NSError *error){
         dispatch_async(dispatch_get_main_queue(),^{
             if(error||![result isKindOfClass:[NSDictionary class]]){d.notice.text=@"Статистика недоступна";return;}
             NSArray *stats=[result[entityId] isKindOfClass:[NSArray class]]?result[entityId]:@[];
             NSDateFormatter *fmt=[NSDateFormatter new]; fmt.locale=[NSLocale localeWithLocaleIdentifier:@"ru_RU"]; fmt.timeZone=cal.timeZone; fmt.dateFormat=@"MMM yy";
-            HAEntity *e=[[HAConnectionManager sharedManager] entityForId:entityId]; double scale=([unit isEqual:@"kWh"] && [e.unitOfMeasurement caseInsensitiveCompare:@"Wh"]==NSOrderedSame && e.unitOfMeasurement.length)?0.001:1;
+            // HA returned the requested target unit. No second Wh conversion.
             NSMutableArray *data=[NSMutableArray array]; BOOL any=NO;
             for(NSInteger i=0;i<months;i++){
                 NSDateComponents *offset=[NSDateComponents new];offset.month=i;NSDate *a=[cal dateByAddingComponents:offset toDate:start options:0];
                 NSDateComponents *next=[NSDateComponents new];next.month=1;NSDate *b=[cal dateByAddingComponents:next toDate:a options:0];
                 NSNumber *value=nil;
-                for(NSDictionary *row in stats){if(![row isKindOfClass:[NSDictionary class]])continue;NSDate *date=StatDate(row[@"start"]);id change=row[@"change"];if(date && [date compare:a]!=NSOrderedAscending && [date compare:b]==NSOrderedAscending && [change isKindOfClass:[NSNumber class]] && isfinite([change doubleValue]) && [change doubleValue]>=0){value=@([change doubleValue]*scale);break;}}
-                if(value)any=YES;[data addObject:@{@"name":[fmt stringFromDate:a],@"value":value ?: [NSNull null]}];
+                for(NSDictionary *row in stats){if(![row isKindOfClass:[NSDictionary class]])continue;NSDate *date=StatDate(row[@"start"]);id change=row[@"change"];if(date && [date compare:a]!=NSOrderedAscending && [date compare:b]==NSOrderedAscending && [change isKindOfClass:[NSNumber class]] && isfinite([change doubleValue]) && [change doubleValue]>=0){value=change;break;}}
+                if(value && !any && i>0) d.firstMonthPartial=YES;
+                if(value)any=YES;
+                [data addObject:@{@"name":[fmt stringFromDate:a],@"value":value ?: [NSNull null],@"current":@(i==months-1)}];
             }
             if(!any){d.notice.text=@"Нет долгосрочной статистики";return;}
             d.unit=[unit isEqual:@"kWh"]?@"кВт·ч":unit; d.barColor=color ?: [UIColor orangeColor];d.monthly=data;d.notice.hidden=YES;[d.view setNeedsLayout];
@@ -162,13 +217,22 @@ static NSDate *StatDate(id raw) {
     for(UIView *v in self.body.subviews)if(v!=self.notice)[v removeFromSuperview];
     CGFloat w=self.body.bounds.size.width,h=self.body.bounds.size.height; if(w<30||h<80)return; double max=1;
     for(NSDictionary *row in self.monthly)if([row[@"value"] isKindOfClass:[NSNumber class]])max=MAX(max,[row[@"value"] doubleValue]);
-    UILabel *unit=DetailLabel(self.unit ?: @"",15,[HATheme secondaryTextColor]); unit.frame=CGRectMake(0,0,w,22); [self.body addSubview:unit];
-    CGFloat col=w/MAX(1,self.monthly.count),base=h-45,available=MAX(1,base-64);
+    NSString *hint=self.tariff ? @"Расход · стоимость по текущему тарифу" : @"Расход";
+    UILabel *unit=DetailLabel([NSString stringWithFormat:@"%@, %@",hint,self.unit ?: @""],15,DetailMuted()); unit.frame=CGRectMake(0,0,w,25); [self.body addSubview:unit];
+    NSNumberFormatter *number=[NSNumberFormatter new]; number.locale=[NSLocale localeWithLocaleIdentifier:@"ru_RU"]; number.numberStyle=NSNumberFormatterDecimalStyle; number.maximumFractionDigits=0;
+    CGFloat col=w/MAX(1,self.monthly.count),base=h-96,available=MAX(1,base-60);
+    UIView *baseline=[[UIView alloc] initWithFrame:CGRectMake(0,base,w,1)]; baseline.backgroundColor=[DetailMuted() colorWithAlphaComponent:.25]; [self.body addSubview:baseline];
     for(NSUInteger i=0;i<self.monthly.count;i++){
-        NSDictionary *r=self.monthly[i];NSNumber *n=[r[@"value"] isKindOfClass:[NSNumber class]]?r[@"value"]:nil;CGFloat bh=n?MAX(2,available*n.doubleValue/max):0;
-        if(n){UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(i*col+col*.15,base-bh,col*.7,bh)];bar.backgroundColor=self.barColor;bar.layer.cornerRadius=4;[self.body addSubview:bar];}
-        UILabel *val=DetailLabel(n?[NSString stringWithFormat:@"%.0f",n.doubleValue]:@"—",16,[HATheme primaryTextColor]);val.adjustsFontSizeToFitWidth=YES;val.frame=CGRectMake(i*col,base-bh-25,col,24);[self.body addSubview:val];
-        UILabel *name=DetailLabel(r[@"name"],12,[HATheme secondaryTextColor]);name.frame=CGRectMake(i*col,base+3,col,32);[self.body addSubview:name];
+        NSDictionary *r=self.monthly[i]; NSNumber *n=[r[@"value"] isKindOfClass:[NSNumber class]]?r[@"value"]:nil;
+        BOOL current=[r[@"current"] boolValue]; CGFloat bh=n && n.doubleValue>0?MAX(2,available*n.doubleValue/max):0;
+        if(current){UIView *bg=[[UIView alloc] initWithFrame:CGRectMake(i*col+2,29,MAX(0,col-4),MAX(0,h-57))]; bg.backgroundColor=[self.barColor colorWithAlphaComponent:.09];bg.layer.cornerRadius=8;[self.body insertSubview:bg atIndex:0];}
+        if(bh>0){UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(i*col+col*.15,base-bh,col*.7,bh)];bar.backgroundColor=current?[self.barColor colorWithAlphaComponent:.70]:self.barColor;bar.layer.cornerRadius=4;if(current){bar.layer.borderWidth=1.5;bar.layer.borderColor=self.barColor.CGColor;}[self.body addSubview:bar];}
+        UILabel *val=DetailLabel(n?[number stringFromNumber:n]:@"—",MAX(14,MIN(23,col*.23)),DetailForeground()); val.adjustsFontSizeToFitWidth=YES; val.minimumScaleFactor=.6; val.numberOfLines=1; val.frame=CGRectMake(i*col+1,base-bh-28,MAX(0,col-2),26);[self.body addSubview:val];
+        NSString *cost=(n && self.tariff && isfinite(n.doubleValue*self.tariff.doubleValue))?[NSString stringWithFormat:@"%@ ₽",[number stringFromNumber:@(n.doubleValue*self.tariff.doubleValue)]]:@"—";
+        if(self.tariff){UILabel *money=DetailLabel(cost,MAX(12,MIN(18,col*.19)),self.costColor ?: DetailGreen());money.numberOfLines=1;money.adjustsFontSizeToFitWidth=YES;money.minimumScaleFactor=.6;money.frame=CGRectMake(i*col+1,base+5,MAX(0,col-2),25);[self.body addSubview:money];}
+        UILabel *name=DetailLabel(current?[r[@"name"] stringByAppendingString:@" *"]:r[@"name"],MAX(12,MIN(16,col*.17)),current?self.barColor:DetailMuted()); name.numberOfLines=1;name.adjustsFontSizeToFitWidth=YES;name.frame=CGRectMake(i*col+1,base+34,MAX(0,col-2),24);[self.body addSubview:name];
     }
+    NSString *footer=self.firstMonthPartial?@"* Текущий месяц · — нет данных. Первый доступный месяц проверьте на стартовые показания.":@"* Текущий месяц (не завершён) · — нет данных";
+    UILabel *foot=DetailLabel(footer,13,DetailMuted()); foot.frame=CGRectMake(0,h-28,w,28);[self.body addSubview:foot];
 }
 @end
