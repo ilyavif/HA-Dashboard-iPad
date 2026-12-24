@@ -69,7 +69,7 @@
 "settings.section.kiosk_mode.title" = "Mode kiosque";
 
 /* Help paragraph under the "Kiosk Mode" toggle in Settings. Two paragraphs, can wrap. */
-"settings.section.kiosk_mode.help" = "Masque la barre de navigation et empêche la mise en veille de l'écran. Touchez trois fois le haut de l'écran pour afficher temporairement les commandes.\n\nPour un verrouillage complet, activez l'Accès guidé dans Réglages de l'iPad → Accessibilité → Accès guidé, puis cliquez trois fois sur le bouton principal dans l'app.";
+"settings.section.kiosk_mode.help" = "Masque la barre de navigation et empêche la mise en veille de l'écran. Balayez depuis le bord gauche de l'écran pour ouvrir le menu et les réglages.\n\nPour un verrouillage complet, activez l'Accès guidé dans Réglages de l'iPad → Accessibilité → Accès guidé, puis cliquez trois fois sur le bouton principal dans l'app.";
 
 /* Toggle row title in Settings > Display (sub-setting of Kiosk Mode). */
 "settings.section.wake_on_touch.title" = "Réveil au toucher";
@@ -649,10 +649,10 @@
 "dashboard.settings_button_fallback" = "Paramètres";
 
 /* Toast shown when the dashboard opens in kiosk mode, explaining how to leave it. */
-"dashboard.kiosk_toast.message" = "Le mode kiosque est activé. Touchez trois fois le haut de l'écran pour le quitter.";
+"dashboard.kiosk_toast.message" = "Le mode kiosque est activé. Balayez depuis le bord gauche pour ouvrir le menu.";
 
 /* Second line of the kiosk-mode toast; tapping the toast opens Settings. */
-"dashboard.kiosk_toast.subtitle" = "Touchez pour ouvrir les paramètres";
+"dashboard.kiosk_toast.subtitle" = "Touchez pour ouvrir le menu";
 
 /* Connection status bar text, shown at launch and when disconnected with no specific error. */
 "dashboard.status.disconnected" = "Déconnecté";

@@ -224,7 +224,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 - (CGFloat)graphAreaLeftPadding {
     if (!self.showAxisLabels) return 0.0;
     // First group gets left axis (30px for value labels)
-    return (self.axisGroups.count > 0) ? 35.0 : 30.0;
+    return MAX((self.axisGroups.count > 0) ? 35.0 : 30.0, self.axisFontSize > 0 ? self.axisFontSize*4.2 : 0);
 }
 
 - (CGFloat)graphAreaRightPadding {
@@ -232,11 +232,11 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     if (!self.showAxisLabels) return inset;
     // Additional groups get right axes (35px per group)
     NSUInteger additionalGroups = (self.axisGroups.count > 1) ? (self.axisGroups.count - 1) : 0;
-    return inset + additionalGroups * 35.0;
+    return inset + additionalGroups * MAX(35.0,self.axisFontSize*4.2);
 }
 
 - (CGFloat)graphAreaBottomPadding {
-    return self.showAxisLabels ? 18.0 : 0.0;
+    return self.showAxisLabels ? MAX(18.0,self.axisFontSize+8) : 0.0;
 }
 
 #pragma mark - Single-series backward compat
@@ -563,7 +563,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     for (NSUInteger i = 0; i < count; i++) {
         CAShapeLayer *lineLayer = [CAShapeLayer layer];
         lineLayer.fillColor = [UIColor clearColor].CGColor;
-        lineLayer.lineWidth = self.lightweight ? 1.5 : 2.0;
+        lineLayer.lineWidth = self.graphLineWidth>0 ? self.graphLineWidth : (self.lightweight ? 1.5 : 2.0);
         lineLayer.lineJoin = kCALineJoinRound;
         lineLayer.lineCap = kCALineCapRound;
         [self.layer addSublayer:lineLayer];
@@ -602,7 +602,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
     CGFloat containerWidth = self.bounds.size.width - 16; // 8pt padding each side
     if (containerWidth < 40) containerWidth = 200; // Fallback before layout
-    CGFloat rowHeight = 16.0;
+    CGFloat legendSize=self.legendFontSize>0?self.legendFontSize:10;
+    CGFloat rowHeight = MAX(16,legendSize+6);
     CGFloat x = 0;
     CGFloat y = 0;
 
@@ -616,7 +617,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         // Measure label width
         UILabel *measureLabel = [[UILabel alloc] init];
         measureLabel.text = label;
-        measureLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+        measureLabel.font = [UIFont systemFontOfSize:legendSize weight:UIFontWeightMedium];
         [measureLabel sizeToFit];
         CGFloat entryWidth = 12 + measureLabel.frame.size.width + 10; // dot(8) + gap(4) + label + spacing
 
@@ -629,7 +630,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         CGFloat entryStartX = x;
 
         // Colored dot
-        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(x, y + 4, 8, 8)];
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(x, y + (rowHeight-8)/2, 8, 8)];
         dot.backgroundColor = color;
         dot.layer.cornerRadius = 4;
         dot.alpha = alpha;
@@ -639,11 +640,11 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         // Label
         UILabel *lbl = [[UILabel alloc] init];
         lbl.text = label;
-        lbl.font = [UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+        lbl.font = [UIFont systemFontOfSize:legendSize weight:UIFontWeightMedium];
         lbl.textColor = [UIColor colorWithWhite:0.7 alpha:1.0];
         lbl.alpha = alpha;
         [lbl sizeToFit];
-        lbl.frame = CGRectMake(x, y + 1, lbl.frame.size.width, 14);
+        lbl.frame = CGRectMake(x, y + 1, lbl.frame.size.width, rowHeight-2);
         [self.legendContainer addSubview:lbl];
         x += lbl.frame.size.width + 10;
 
@@ -778,6 +779,10 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     maxVal += yPad;
     yRange = maxVal - minVal;
 
+    if(self.requestedStartTime>0 && self.requestedEndTime>self.requestedStartTime){
+        minTime=MIN(minTime,self.requestedStartTime);
+        maxTime=MAX(maxTime,self.requestedEndTime);
+    }
     double xRange = maxTime - minTime;
     if (xRange < 1.0) xRange = 1.0;
 
@@ -792,7 +797,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     CGFloat bottomPad = [self graphAreaBottomPadding];
     CGFloat w = self.bounds.size.width - leftPad - rightPad;
     CGFloat h = self.bounds.size.height;
-    CGFloat insetY = 2.0;
+    CGFloat insetY = self.axisFontSize>0 ? self.axisFontSize*2+4 : 2.0;
     CGFloat drawH = h - insetY * 2 - bottomPad;
     CGFloat fillBottom = h - bottomPad;
 
@@ -905,6 +910,10 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         return;
     }
 
+    if(self.requestedStartTime>0 && self.requestedEndTime>self.requestedStartTime){
+        minTime=MIN(minTime,self.requestedStartTime);
+        maxTime=MAX(maxTime,self.requestedEndTime);
+    }
     double xRange = maxTime - minTime;
     if (xRange < 1.0) xRange = 1.0;
 
@@ -917,7 +926,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     CGFloat w = self.bounds.size.width - leftPad - rightPad;
     CGFloat h = self.bounds.size.height;
     CGFloat legendH = [self currentLegendHeight];
-    CGFloat insetY = 2.0;
+    CGFloat insetY = self.axisFontSize>0 ? self.axisFontSize*2+4 : 2.0;
     CGFloat drawH = h - insetY * 2 - legendH - bottomPad;
     if (drawH < 10) drawH = 10;
     CGFloat fillBottom = h - legendH - bottomPad;
@@ -1024,7 +1033,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
     // Skip axis labels entirely on lightweight devices or when disabled
     if (!self.showAxisLabels || self.lightweight) return;
 
-    UIFont *axisFont = [UIFont systemFontOfSize:9];
+    CGFloat axisSize=self.axisFontSize>0?self.axisFontSize:9;
+    UIFont *axisFont = [UIFont systemFontOfSize:axisSize];
     UIColor *axisColor = self.axisTextColor ?: [HATheme tertiaryTextColor];
     BOOL isTimeline = (self.timelineData.count > 0);
 
@@ -1039,7 +1049,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         CGFloat rightPad = [self graphAreaRightPadding];
         CGFloat bottomPad = [self graphAreaBottomPadding];
         CGFloat h = self.bounds.size.height;
-        CGFloat insetY = 2.0;
+        CGFloat insetY = self.axisFontSize>0 ? self.axisFontSize*2+4 : 2.0;
         CGFloat legendH = [self currentLegendHeight];
         CGFloat drawH = h - insetY * 2 - bottomPad - legendH;
         if (drawH < 10) drawH = 10;
@@ -1066,7 +1076,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
 
                 // Position: left axis at left edge, subsequent axes stacked from right edge
                 CGFloat axisX = 0;
-                CGFloat axisWidth = 32.0;
+                CGFloat axisWidth = self.axisFontSize>0?MAX(32.0,axisSize*4.2-3):32;
                 NSTextAlignment alignment = NSTextAlignmentRight;
 
                 if (isLeftAxis) {
@@ -1076,8 +1086,8 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                 } else {
                     // Right-side axes: stack from right edge inward
                     NSUInteger rightIndex = gi - 1;
-                    axisX = viewWidth - rightPad + rightIndex * 35.0;
-                    axisWidth = 32.0;
+                    axisX = viewWidth - rightPad + rightIndex * MAX(35.0,self.axisFontSize*4.2);
+                    axisWidth = self.axisFontSize>0?MAX(32.0,axisSize*4.2-3):32;
                     alignment = NSTextAlignmentLeft;
                 }
 
@@ -1085,10 +1095,10 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                 if (unit.length > 0) {
                     UILabel *unitLabel = [[UILabel alloc] init];
                     unitLabel.text = unit;
-                    unitLabel.font = [UIFont systemFontOfSize:8 weight:UIFontWeightMedium];
+                    unitLabel.font = [UIFont systemFontOfSize:MAX(8,axisSize-2) weight:UIFontWeightMedium];
                     unitLabel.textColor = [axisColor colorWithAlphaComponent:0.7];
                     unitLabel.textAlignment = alignment;
-                    unitLabel.frame = CGRectMake(axisX, insetY - 2, axisWidth, 10);
+                    unitLabel.frame = CGRectMake(axisX, self.axisFontSize>0?0:insetY-2, axisWidth, axisSize+2);
                     [self addSubview:unitLabel];
                     [self.valueAxisLabels addObject:unitLabel];
                 }
@@ -1105,7 +1115,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                     lbl.font = axisFont;
                     lbl.textColor = axisColor;
                     lbl.textAlignment = alignment;
-                    lbl.frame = CGRectMake(axisX, y - 6.0, axisWidth, 12.0);
+                    lbl.frame = CGRectMake(axisX, y - (axisSize+3)/2, axisWidth, axisSize+3);
                     [self addSubview:lbl];
                     [self.valueAxisLabels addObject:lbl];
                 }
@@ -1131,7 +1141,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
                 lbl.font = axisFont;
                 lbl.textColor = axisColor;
                 lbl.textAlignment = NSTextAlignmentRight;
-                lbl.frame = CGRectMake(0, y - 6.0, leftPad - 3.0, 12.0);
+                lbl.frame = CGRectMake(0, y - (axisSize+3)/2, leftPad - 3.0, axisSize+3);
                 [self addSubview:lbl];
                 [self.valueAxisLabels addObject:lbl];
             }
@@ -1206,7 +1216,7 @@ static NSDateFormatter *sCachedTimeFmt(void) {
         CGFloat lblX = x - lblW / 2.0;
         if (lblX < 0) lblX = 0;
         if (lblX + lblW > self.bounds.size.width) lblX = self.bounds.size.width - lblW;
-        lbl.frame = CGRectMake(lblX, bottomY + 2.0, lblW, 14.0);
+        lbl.frame = CGRectMake(lblX, bottomY + 2.0, lblW, MAX(14,axisSize+3));
 
         [self addSubview:lbl];
         [self.timeAxisLabels addObject:lbl];

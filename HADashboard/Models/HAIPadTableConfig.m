@@ -87,7 +87,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
                     [cells addObject:@{@"value": value, @"secondary": cost}];
                 }
                 NSString *historyId=Str(r[@"statistics_entity"]) ?: Str(r[@"month"]) ?: Str(Dict(r[@"month"])[@"entity"]) ?: @"";
-                [rows addObject:@{@"name": name, @"icon": Str(r[@"icon"]) ?: @"", @"icon_color": Str(r[@"icon_color"]) ?: @"#FFFFFF", @"cells": cells, @"history_entity":historyId, @"history_unit":unit ?: @"", @"history_months":Num(r[@"history_months"]) ?: @6, @"history_tariff":tariff ?: [NSNull null], @"history_cost_color":Str(r[@"cost_color"]) ?: a[@"cost_color"]}];
+                [rows addObject:@{@"name": name, @"icon": Str(r[@"icon"]) ?: @"", @"icon_color": Str(r[@"icon_color"]) ?: @"#FFFFFF", @"cells": cells, @"history_entity":historyId, @"history_unit":unit ?: @"", @"history_months":Num(r[@"history_months"]) ?: @12, @"history_tariff":tariff ?: [NSNull null], @"history_cost_color":Str(r[@"cost_color"]) ?: a[@"cost_color"], @"history_appearance":Dict(r[@"history_appearance"]).count ? Dict(r[@"history_appearance"]) : Dict(card[@"history_appearance"])}];
             }
             NSMutableArray *totalCells = [NSMutableArray array];
             for (NSUInteger i = 0; i < periods.count; i++) {
@@ -163,6 +163,10 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
                 if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
             }
         }
+    }
+    for (id child in Array(Dict(item[@"temperature_history"])[@"series"])) {
+        NSString *eid=Str(Dict(child)[@"entity"]);
+        if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
     }
 }
 + (NSNumber *)temperatureTargetForEntity:(HAEntity *)entity direction:(NSInteger)direction step:(NSNumber *)configuredStep {

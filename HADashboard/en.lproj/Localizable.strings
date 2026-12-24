@@ -69,7 +69,7 @@
 "settings.section.kiosk_mode.title" = "Kiosk Mode";
 
 /* Help paragraph under the "Kiosk Mode" toggle in Settings. Two paragraphs, can wrap. */
-"settings.section.kiosk_mode.help" = "Hides navigation bar and prevents screen sleep. Triple-tap the top of the screen to temporarily show controls.\n\nFor full lockdown, enable Guided Access in iPad Settings → Accessibility → Guided Access, then triple-click the Home button while in the app.";
+"settings.section.kiosk_mode.help" = "Hides navigation bar and prevents screen sleep. Swipe from the left screen edge to open the menu and Settings.\n\nFor full lockdown, enable Guided Access in iPad Settings → Accessibility → Guided Access, then triple-click the Home button while in the app.";
 
 /* Toggle row title in Settings > Display (sub-setting of Kiosk Mode). */
 "settings.section.wake_on_touch.title" = "Wake on Touch";
@@ -694,10 +694,10 @@
 "dashboard.settings_button_fallback" = "Settings";
 
 /* Toast shown when the dashboard opens in kiosk mode, explaining how to leave it. */
-"dashboard.kiosk_toast.message" = "Kiosk mode is on. Triple-tap the top of the screen to exit.";
+"dashboard.kiosk_toast.message" = "Kiosk mode is on. Swipe from the left edge for the menu.";
 
 /* Second line of the kiosk-mode toast; tapping the toast opens Settings. */
-"dashboard.kiosk_toast.subtitle" = "Tap to open Settings";
+"dashboard.kiosk_toast.subtitle" = "Tap to open the menu";
 
 /* Connection status bar text, shown at launch and when disconnected with no specific error. */
 "dashboard.status.disconnected" = "Disconnected";

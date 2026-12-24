@@ -88,6 +88,12 @@ static HAPanelSwitch *PSwitch(UIView *v, CGRect r, BOOL on, BOOL enabled, void (
     s.on = on; s.enabled = enabled; s.handler = handler;
     [s addTarget:s action:@selector(changed) forControlEvents:UIControlEventValueChanged]; [v addSubview:s]; return s;
 }
+static BOOL PFlag(NSDictionary *d, NSString *key, BOOL fallback) {
+    NSNumber *n=PNumber(d[key]); return n ? n.boolValue : fallback;
+}
+static void PScaleSwitch(HAPanelSwitch *control, CGFloat scale) {
+    control.transform=CGAffineTransformMakeScale(scale,scale);
+}
 static BOOL PSwitchDomain(HAEntity *e) {
     return [@[@"switch", @"input_boolean", @"light", @"fan"] containsObject:e.domain ?: @""];
 }
@@ -180,8 +186,20 @@ static NSString *PGateService(HAEntity *e) {
     PLabel(self.scroll,PString(self.spec[@"title"]) ?: @"Свет",CGRectMake(20,y,w-120,40),24,[UIColor whiteColor],NSTextAlignmentLeft);
     PButton(self.scroll,@"Готово",CGRectMake(w-98,y,78,40),[UIColor whiteColor],YES,^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; });
     y += 54;
-    self.status = PLabel(self.scroll,@"",CGRectMake(20,y,w-100,38),18,[UIColor whiteColor],NSTextAlignmentLeft);
-    self.power = PSwitch(self.scroll,CGRectMake(w-80,y,60,38),e.isOn,PLive(eid)!=nil,^(BOOL on){ if ([PLive(eid).domain isEqual:@"light"]) PService(eid,on?@"turn_on":@"turn_off",nil); });
+    BOOL mainSwitch=PFlag(self.spec,@"main_switch",PString(self.spec[@"nightlight_entity"]).length>0);
+    BOOL detailPower=PFlag(self.spec,@"show_power_in_detail",!mainSwitch);
+    self.status = PLabel(self.scroll,@"",CGRectMake(20,y,w-(detailPower?100:40),38),18,[UIColor whiteColor],NSTextAlignmentLeft);
+    self.power=nil;
+    if(detailPower){
+        HAPanelSwitch *power=PSwitch(self.scroll,CGRectMake(w-80,y,60,38),e.isOn,[PLive(eid).domain isEqual:@"light"],^(BOOL on){
+            HAEntity *live=PLive(eid); if (![live.domain isEqual:@"light"] || live.isOn==on) return;
+            if(PFlag(weakSelf.spec,@"main_light_confirm",NO)){
+                [weakSelf refresh];
+                [HAIPadDetails confirmFrom:weakSelf.scroll title:PString(weakSelf.spec[@"title"]) ?: @"Свет" message:on?@"Включить?":@"Выключить?" button:on?@"Включить":@"Выключить" appearance:PDict(weakSelf.spec[@"confirmation_appearance"]) action:^{if([PLive(eid).domain isEqual:@"light"] && PLive(eid).isOn!=on)PService(eid,on?@"turn_on":@"turn_off",nil);}];
+            }else PService(eid,on?@"turn_on":@"turn_off",nil);
+        });
+        PScaleSwitch(power,PSize(self.spec,@"main_switch_scale",.78,.65,1.2)); self.power=power;
+    }
     y += 50;
     NSArray *modes = PArray(e.attributes[@"supported_color_modes"]);
     BOOL supportsBrightness = PNumber(e.attributes[@"brightness"]) != nil;
@@ -338,10 +356,32 @@ static NSString *PGateService(HAEntity *e) {
         PLabel(v,PState(e,d),CGRectMake(lw+29,0,MAX(0,w-lw-33),h),fs,stateColor,NSTextAlignmentRight);
     } else if ([kind isEqual:@"thermostat"]) {
         NSString *unit=PString(d[@"unit"]) ?: @"°C"; HAEntity *actualEntity=[self entity:d[@"actual_entity"]]; NSNumber *actual=(actualEntity.isAvailable?PNumber(actualEntity.state):nil) ?: (e.isAvailable ? PNumber(e.attributes[@"current_temperature"]) : nil);
-        PIcon(v,PString(d[@"icon"]) ?: @"mdi:thermometer",CGRectMake(3,3,28,30),PColor(d,@"icon_color",PAmber()),23);
-        PLabel(v,title,CGRectMake(34,2,MAX(0,w-37),24),fs,fg,NSTextAlignmentLeft);
-        PLabel(v,[NSString stringWithFormat:@"%@ %@",PString(d[@"actual_label"]) ?: @"Факт",PFormat(actual,(NSInteger)PSize(d,@"decimals",1,0,3),unit)],CGRectMake(34,25,MAX(0,w-37),22),fs,muted,NSTextAlignmentLeft);
+        NSDictionary *history=PDict(d[@"temperature_history"]); NSArray *specs=PArray(history[@"series"]);
+        BOOL hasHistory=specs.count>0 && PFlag(history,@"show_summary",YES);
+        CGFloat left=hasHistory?w*PSize(history,@"left_fraction",.5,.4,.65):w;
         NSNumber *target=e.isAvailable ? PNumber(e.attributes[@"temperature"]) : nil; CGFloat by=MAX(47,h-PSize(d,@"button_height",48,32,90)), bh=MAX(0,h-by-2), bw=MIN(w*.29,PSize(d,@"button_width",58,32,100));
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:thermometer",CGRectMake(3,3,28,30),PColor(d,@"icon_color",PAmber()),23);
+        PLabel(v,title,CGRectMake(34,2,MAX(0,left-37),24),fs,fg,NSTextAlignmentLeft);
+        PLabel(v,[NSString stringWithFormat:@"%@ %@",PString(d[@"actual_label"]) ?: @"Факт",PFormat(actual,(NSInteger)PSize(d,@"decimals",1,0,3),unit)],CGRectMake(34,25,MAX(0,left-37),22),fs,muted,NSTextAlignmentLeft);
+        if(hasHistory){
+            UIView *divider=[[UIView alloc] initWithFrame:CGRectMake(left,5,1,MAX(0,by-10))];divider.backgroundColor=[fg colorWithAlphaComponent:.20];[v addSubview:divider];
+            NSMutableArray *details=[NSMutableArray array]; NSUInteger count=MIN((NSUInteger)4,specs.count);
+            CGFloat rw=MAX(0,w-left),rh=MAX(0,(by-6)/MAX((NSUInteger)1,count));
+            NSString *historyUnit=PString(history[@"unit"]) ?: unit;
+            for(NSUInteger i=0;i<count;i++){
+                NSDictionary *spec=PDict(specs[i]); NSString *sid=PString(spec[@"entity"]); HAEntity *sensor=[self entity:sid];
+                NSString *label=PString(spec[@"title"]) ?: sensor.friendlyName ?: @"—";
+                UIColor *color=PColor(spec,@"color",i==0?Color(@"#F87171",[UIColor redColor]):Color(@"#60A5FA",[UIColor blueColor]));
+                BOOL match=!sensor.unitOfMeasurement.length || [sensor.unitOfMeasurement isEqual:historyUnit];
+                NSNumber *value=(sensor.isAvailable && match)?PNumber(sensor.state):nil;
+                PLabel(v,[NSString stringWithFormat:@"%@  %@",label,PFormat(value,(NSInteger)PSize(spec,@"decimals",1,0,3),historyUnit)],CGRectMake(left+6,3+i*rh,MAX(0,rw-12),rh),PSize(history,@"summary_font_size",15,10,26),color,NSTextAlignmentLeft);
+                if(sid.length && match)[details addObject:@{@"entity":sid,@"color":color,@"title":label,@"unit":historyUnit}];
+            }
+            HAPanelButton *tap=PButton(v,@"",CGRectMake(left,0,rw,by),fg,details.count>0,^{
+                [HAIPadDetails showHistoryFrom:weakV title:PString(history[@"title"]) ?: @"Отопление · история" series:details hours:(NSInteger)PSize(history,@"hours_to_show",24,1,168) timeZone:[weakSelf zone:history] appearance:history];
+            });
+            tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=@"График подачи и обратки";
+        }
         UILabel *targetLabel=PLabel(v,PFormat(target,(NSInteger)PSize(d,@"target_decimals",1,0,3),unit),CGRectMake(bw+2,by,MAX(0,w-2*bw-4),bh),vs,fg,NSTextAlignmentCenter);
         targetLabel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.06]; targetLabel.layer.cornerRadius=7; targetLabel.clipsToBounds=YES;
         NSNumber *step=PNumber(d[@"step"]);
@@ -385,24 +425,38 @@ static NSString *PGateService(HAEntity *e) {
     } else if ([kind isEqual:@"light"]) {
         NSString *nightId=PString(d[@"nightlight_entity"]); BOOL combined=nightId.length>0;
         CGFloat top=combined?MAX(44,h*.59):h;
-        if(combined){
+        BOOL mainSwitch=PFlag(d,@"main_switch",combined);
+        CGFloat scale=PSize(d,@"main_switch_scale",.9,.65,1.2), nightScale=PSize(d,@"nightlight_switch_scale",.78,.65,1.2);
+        CGFloat switchWidth=mainSwitch?MAX(48,52*scale+8):0;
+        CGFloat contentWidth=MAX(0,w-switchWidth);
+        if(combined || mainSwitch){
             PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(4,4,36,top-8),e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,26);
-            PLabel(v,title,CGRectMake(44,4,MAX(0,w-48),top*.48),fs,fg,NSTextAlignmentLeft);
-            PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(44,top*.49,MAX(0,w-48),top*.45),vs*.62,muted,NSTextAlignmentLeft);
+            PLabel(v,title,CGRectMake(44,4,MAX(0,contentWidth-48),top*.48),fs,fg,NSTextAlignmentLeft);
+            PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(44,top*.49,MAX(0,contentWidth-48),top*.45),vs*.62,muted,NSTextAlignmentLeft);
         } else {
             PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(0,3,w,32), e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,28);
             PLabel(v,title,CGRectMake(2,35,w-4,19),fs,fg,NSTextAlignmentCenter);
             PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(2,55,w-4,21),fs,muted,NSTextAlignmentCenter);
         }
-        HAPanelButton *b=PButton(v,@"",CGRectMake(0,0,w,top),fg,[PLive(eid).domain isEqual:@"light"],^{ UIViewController *c=PController(weakV); if(c && !c.presentedViewController && [PLive(eid).domain isEqual:@"light"]) { HALightPanelSheet *sheet=[HALightPanelSheet new]; sheet.spec=d; sheet.entityId=eid; sheet.modalPresentationStyle=UIModalPresentationOverFullScreen; [c presentViewController:sheet animated:YES completion:nil]; } });
+        HAPanelButton *b=PButton(v,@"",CGRectMake(0,0,contentWidth,top),fg,[PLive(eid).domain isEqual:@"light"],^{ UIViewController *c=PController(weakV); if(c && !c.presentedViewController && [PLive(eid).domain isEqual:@"light"]) { HALightPanelSheet *sheet=[HALightPanelSheet new]; NSMutableDictionary *sheetSpec=[d mutableCopy]; sheetSpec[@"confirmation_appearance"]=PDict(weakSelf.config[@"appearance"]); sheet.spec=sheetSpec; sheet.entityId=eid; sheet.modalPresentationStyle=UIModalPresentationOverFullScreen; [c presentViewController:sheet animated:YES completion:nil]; } });
         b.backgroundColor=[UIColor clearColor]; b.accessibilityLabel=title;
+        if(mainSwitch){
+            HAPanelSwitch *power=PSwitch(v,CGRectMake(contentWidth,0,switchWidth,top),e.isOn,[PLive(eid).domain isEqual:@"light"],^(BOOL on){
+                HAEntity *live=PLive(eid); if(![live.domain isEqual:@"light"] || live.isOn==on)return;
+                if(PFlag(d,@"main_light_confirm",NO)){
+                    [HAIPadDetails confirmFrom:weakV title:title message:on?@"Включить?":@"Выключить?" button:on?@"Включить":@"Выключить" appearance:PDict(weakSelf.config[@"appearance"]) action:^{if([PLive(eid).domain isEqual:@"light"] && PLive(eid).isOn!=on)PService(eid,on?@"turn_on":@"turn_off",nil);}];
+                    weakSelf.dirty=YES; [weakSelf setNeedsLayout];
+                }else PService(eid,on?@"turn_on":@"turn_off",nil);
+            });
+            PScaleSwitch(power,scale); power.accessibilityLabel=title;
+        }
         if(combined){
             UIView *line=[[UIView alloc] initWithFrame:CGRectMake(6,top,MAX(0,w-12),1)];line.backgroundColor=[fg colorWithAlphaComponent:.20];[v addSubview:line];
             HAEntity *night=[self entity:nightId]; HAEntity *live=PLive(nightId);
-            CGFloat nh=MAX(0,h-top-1);
+            CGFloat nh=MAX(0,h-top-1),nightWidth=MAX(49,52*nightScale+8);
             PIcon(v,@"mdi:weather-night",CGRectMake(5,top+1,28,nh),night.isOn?PColor(d,@"nightlight_on_color",PAmber()):muted,22);
-            PLabel(v,PString(d[@"nightlight_label"]) ?: @"Ночник",CGRectMake(36,top+1,MAX(0,w-89),nh),PSize(d,@"nightlight_font_size",15,10,26),fg,NSTextAlignmentLeft);
-            PSwitch(v,CGRectMake(MAX(0,w-49),top+1,49,nh),night.isOn,live && PSwitchDomain(live),^(BOOL on){
+            PLabel(v,PString(d[@"nightlight_label"]) ?: @"Ночник",CGRectMake(36,top+1,MAX(0,w-40-nightWidth),nh),PSize(d,@"nightlight_font_size",15,10,26),fg,NSTextAlignmentLeft);
+            HAPanelSwitch *nightSwitch=PSwitch(v,CGRectMake(MAX(0,w-nightWidth),top+1,nightWidth,nh),night.isOn,live && PSwitchDomain(live),^(BOOL on){
                 HAEntity *now=PLive(nightId); if(!now || !PSwitchDomain(now) || now.isOn==on)return;
                 BOOL confirm=!PNumber(d[@"nightlight_confirm"]) || [PNumber(d[@"nightlight_confirm"]) boolValue];
                 if(confirm){
@@ -410,6 +464,7 @@ static NSString *PGateService(HAEntity *e) {
                     weakSelf.dirty=YES;[weakSelf setNeedsLayout];
                 } else PService(nightId,on?@"turn_on":@"turn_off",nil);
             });
+            PScaleSwitch(nightSwitch,nightScale);nightSwitch.accessibilityLabel=PString(d[@"nightlight_label"]) ?: @"Ночник";
         }
     } else if ([kind isEqual:@"state"]) {
         PIcon(v,PString(d[@"icon"]),CGRectMake(2,2,35,h-4),PColor(d,@"icon_color",fg),PSize(d,@"icon_size",28,12,44));
@@ -503,6 +558,6 @@ static NSString *PGateService(HAEntity *e) {
     HAGraphView *graph=[[HAGraphView alloc] initWithFrame:CGRectMake(0,24,w,MAX(0,h-24))];
     graph.backgroundColor=[UIColor clearColor]; graph.showAxisLabels=YES; graph.axisTimeFormat=PString(d[@"time_format"]) ?: @"HH:mm"; graph.displayTimeZone=[self zone:d];
     graph.plotRightInset=PSize(d,@"plot_right_inset",16,0,44); graph.displayDecimals=PNumber(d[@"axis_decimals"]) ?: @0; graph.showsAreaFill=[PNumber(d[@"show_area_fill"]) boolValue]; graph.dataSeries=series; graph.inspectionEnabled=NO; [v addSubview:graph];
-    __weak UIView *anchor=v; NSTimeZone *zone=[self zone:d]; HAPanelButton *tap=PButton(v,@"",graph.frame,[UIColor whiteColor],YES,^{[HAIPadDetails showHistoryFrom:anchor title:@"Отопление · история" series:detailSeries hours:hours timeZone:zone];});tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=@"Подробнее о графике отопления";
+    __weak UIView *anchor=v; NSTimeZone *zone=[self zone:d]; HAPanelButton *tap=PButton(v,@"",graph.frame,[UIColor whiteColor],YES,^{[HAIPadDetails showHistoryFrom:anchor title:@"Отопление · история" series:detailSeries hours:hours timeZone:zone appearance:d];});tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=@"Подробнее о графике отопления";
 }
 @end

@@ -1,9 +1,9 @@
-name: Build iPad Test 365
+name: Build iPad Test 366
 
 on:
   push:
     branches:
-      - build-365
+      - build-366
 
 permissions:
   contents: read
@@ -128,7 +128,7 @@ jobs:
             IPHONEOS_DEPLOYMENT_TARGET=15.0 \
             PRODUCT_BUNDLE_IDENTIFIER=com.hadashboard.ipadtest \
             MARKETING_VERSION=1.3.1 \
-            CURRENT_PROJECT_VERSION=365 \
+            CURRENT_PROJECT_VERSION=366 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -249,7 +249,7 @@ jobs:
           echo "Executable minimum iOS: $MINIMUM"
           test "$MINIMUM" = "9.0"
 
-          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "365"
+          test "$(plutil -extract CFBundleVersion raw "$PLIST")" = "366"
           test "$(plutil -extract CFBundleShortVersionString raw "$PLIST")" = "1.3.1"
           test "$(plutil -extract CFBundleIdentifier raw "$PLIST")" = "com.hadashboard.ipadtest"
           test "$(plutil -extract MinimumOSVersion raw "$PLIST")" = "9.0"
@@ -263,23 +263,23 @@ jobs:
           plutil -lint "$PLIST"
           test -f "$APP/PrivacyInfo.xcprivacy"
 
-          cp docs/ipad-build-365-dashboard.yaml build/ipad-build-365-dashboard.yaml
+          cp docs/ipad-build-366-dashboard.yaml build/ipad-build-366-dashboard.yaml
           cd build/package
-          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-365.ipa
+          ditto -c -k --keepParent Payload ../HADashboard-iPad-Test-366.ipa
           cd ..
 
-          python3 ../scripts/verify_ipad_test_ipa.py HADashboard-iPad-Test-365.ipa
-          shasum -a 256 HADashboard-iPad-Test-365.ipa > HADashboard-iPad-Test-365.sha256
-          git diff --binary b7100de5d97131b04fbd85aef1cb2accfe67bf0f HEAD > build-365.patch
+          python3 ../scripts/verify_ipad_test_ipa.py HADashboard-iPad-Test-366.ipa
+          shasum -a 256 HADashboard-iPad-Test-366.ipa > HADashboard-iPad-Test-366.sha256
+          git diff --binary b7100de5d97131b04fbd85aef1cb2accfe67bf0f HEAD > build-366.patch
 
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: HADashboard-iPad-Test-365
+          name: HADashboard-iPad-Test-366
           path: |
-            build/HADashboard-iPad-Test-365.ipa
-            build/HADashboard-iPad-Test-365.sha256
-            build/build-365.patch
-            build/ipad-build-365-dashboard.yaml
+            build/HADashboard-iPad-Test-366.ipa
+            build/HADashboard-iPad-Test-366.sha256
+            build/build-366.patch
+            build/ipad-build-366-dashboard.yaml
           retention-days: 7
           if-no-files-found: error

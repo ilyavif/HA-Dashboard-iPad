@@ -44,6 +44,7 @@ extern NSString *const HAUnsupportedCardTypeKey;
 @interface HALovelaceDashboard : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSArray<HALovelaceView *> *views;
+@property (nonatomic, copy) NSDictionary *ipadMenu;
 
 - (instancetype)initWithDictionary:(NSDictionary *)dict;
 

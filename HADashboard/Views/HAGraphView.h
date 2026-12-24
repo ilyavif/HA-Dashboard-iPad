@@ -54,6 +54,12 @@
 
 /// Optional right-side plot breathing room (points), independent of axis labels.
 @property (nonatomic, assign) CGFloat plotRightInset;
+@property (nonatomic, assign) CGFloat axisFontSize;
+@property (nonatomic, assign) CGFloat graphLineWidth;
+@property (nonatomic, assign) CGFloat legendFontSize;
+// Optional full requested window; never fabricate samples to fill it.
+@property (nonatomic, assign) NSTimeInterval requestedStartTime;
+@property (nonatomic, assign) NSTimeInterval requestedEndTime;
 @property (nonatomic, assign) BOOL showsAreaFill;
 /// Card-specific time zone for axis and inspection labels, nil uses system time.
 @property (nonatomic, strong) NSTimeZone *displayTimeZone;

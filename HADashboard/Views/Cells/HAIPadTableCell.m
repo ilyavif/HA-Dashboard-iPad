@@ -78,6 +78,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 - (void)line:(CGRect)frame {
     UIView *v = [[UIView alloc] initWithFrame:frame];
     v.backgroundColor = [[HATheme primaryTextColor] colorWithAlphaComponent:.15];
+    v.userInteractionEnabled = NO;
     [self.contentView addSubview:v];
 }
 - (void)value:(NSDictionary *)spec frame:(CGRect)frame size:(CGFloat)size unitSize:(CGFloat)unitSize appearance:(NSDictionary *)a {
@@ -140,13 +141,6 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
             CGFloat ih = showName ? MIN(iconSize, h-25) : MIN(iconSize,h-8);
             UILabel *icon = [self label:glyph frame:CGRectMake(pad,y+(showName ? 4 : (h-ih)/2),leading,ih) size:ih color:Color(row[@"icon_color"], muted) align:NSTextAlignmentCenter];
             icon.font = [HAIconMapper mdiFontOfSize:ih];
-            if(row[@"history_entity"]){
-                __weak UIView *anchor=self.contentView;
-                HAPanelButton *tap=PButton(self.contentView,@"",CGRectMake(pad,y,leading,h),muted,YES,^{
-                    [HAIPadDetails showMonthlyFrom:anchor title:[NSString stringWithFormat:@"%@ · по месяцам",row[@"name"]] entityId:row[@"history_entity"] unit:row[@"history_unit"] color:Color(row[@"icon_color"],muted) tariff:[row[@"history_tariff"] isKindOfClass:[NSNumber class]]?row[@"history_tariff"]:nil costColor:Color(row[@"history_cost_color"],PGreen()) months:[row[@"history_months"] integerValue] timeZone:[NSTimeZone timeZoneWithName:@"Europe/Moscow"]];
-                });
-                tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=row[@"name"];
-            }
         }
         if (showName) [self label:row[@"name"] frame:CGRectMake(pad,y+(glyph.length && [row[@"icon"] length] ? h-22 : (h-22)/2),leading,22) size:HAIPadTableClampedSize(a, @"resource_name_font_size", 9, 22) color:muted align:NSTextAlignmentCenter];
         NSArray *cells = row[@"cells"];
@@ -160,6 +154,14 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
             } else {
                 [self value:c[@"value"] frame:CGRectMake(x,y+3,column-8,h-6) size:valueSize unitSize:unitSize appearance:a];
             }
+        }
+
+        if(row[@"history_entity"]){
+            __weak UIView *anchor=self.contentView;
+            HAPanelButton *tap=PButton(self.contentView,@"",CGRectMake(0,y,width,h),muted,YES,^{
+                [HAIPadDetails showMonthlyFrom:anchor title:[NSString stringWithFormat:@"%@ · по месяцам",row[@"name"]] entityId:row[@"history_entity"] unit:row[@"history_unit"] color:Color(row[@"icon_color"],muted) tariff:[row[@"history_tariff"] isKindOfClass:[NSNumber class]]?row[@"history_tariff"]:nil costColor:Color(row[@"history_cost_color"],PGreen()) months:[row[@"history_months"] integerValue] timeZone:[NSTimeZone timeZoneWithName:@"Europe/Moscow"] appearance:PDict(row[@"history_appearance"])];
+            });
+            tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=row[@"name"];
         }
         y+=h;
     }

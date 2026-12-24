@@ -325,4 +325,67 @@
     XCTAssertEqual(commands,0u);
 }
 
+- (void)testDrawerAppearanceAndViewOrder {
+    HALovelaceDashboard *d=[HALovelaceParser parseDashboardFromDictionary:@{
+        @"title":@"Дом",@"ipad_menu":@{@"width":@300,@"settings_title":@"Настройки"},
+        @"views":@[@{@"title":@"Главная",@"path":@"home",@"icon":@"mdi:home"},
+                    @{@"title":@"Камеры",@"path":@"cameras",@"icon":@"mdi:cctv"}]}];
+    XCTAssertEqualObjects(d.ipadMenu[@"width"],@300);
+    XCTAssertEqualObjects(d.views.firstObject.path,@"home");
+    XCTAssertEqualObjects(d.views.lastObject.icon,@"mdi:cctv");
+    HALovelaceDashboard *malformed=[[HALovelaceDashboard alloc] initWithDictionary:@{@"ipad_menu":@1}];
+    XCTAssertEqual(malformed.ipadMenu.count,0u);
+}
+- (void)testThermostatSummaryRegistersBothLiveSensors {
+    NSDictionary *card=@{@"type":@"custom:ipad-panel",@"layout":@[@{@"height":@140,@"items":@[
+        @{@"kind":@"thermostat",@"entity":@"climate.room",@"temperature_history":@{
+            @"hours_to_show":@24,@"series":@[@{@"entity":@"sensor.supply"},@{@"entity":@"sensor.return"}]}}]}]};
+    NSDictionary *config=[HAIPadTableConfig normalizeCard:card];
+    XCTAssertEqualObjects([HAIPadTableConfig entityIds:config],(@[@"climate.room",@"sensor.supply",@"sensor.return"]));
+    XCTAssertEqual([config[@"layout"] count],1u);
+}
+- (void)testPowerDetailOptionsSurviveParsing {
+    HALovelaceView *v=[HALovelaceView new];
+    v.rawCards=@[@{@"type":@"custom:ipad-graph",@"entities":@[@"sensor.power"],
+        @"detail_on_tap":@YES,@"detail_hours":@24,@"detail_title":@"Мощность",
+        @"detail_appearance":@{@"axis_font_size":@15,@"detail_width_percent":@92}}];
+    HADashboardConfig *cfg=[HALovelaceParser dashboardConfigFromView:v columns:3];
+    NSDictionary *props=cfg.sections.firstObject.customProperties;
+    XCTAssertEqualObjects(props[@"detail_on_tap"],@YES);
+    XCTAssertEqualObjects(props[@"detail_hours"],@24);
+    XCTAssertEqualObjects(props[@"detail_appearance"][@"axis_font_size"],@15);
+}
+- (void)testMonthlyDefaultAndAllExpenseRowTapTargets {
+    NSDictionary *card=@{@"type":@"custom:ipad-expenses",@"resources":@[
+        @{@"name":@"Газ",@"month":@"sensor.gas",@"unit":@"m³"},
+        @{@"name":@"Вода",@"unit":@"m³"}],@"history_appearance":@{@"detail_width_percent":@92}};
+    NSDictionary *config=[HAIPadTableConfig normalizeCard:card];NSArray *rows=config[@"rows"];
+    XCTAssertEqualObjects(rows[0][@"history_months"],@12);
+    XCTAssertEqualObjects(rows[1][@"history_entity"],@"");
+    XCTAssertEqualObjects(rows[0][@"history_appearance"][@"detail_width_percent"],@92);
+    XCTAssertNil(rows[2][@"history_entity"]);
+    HALovelaceView *v=[HALovelaceView new];v.rawCards=@[card];
+    HADashboardConfig *cfg=[HALovelaceParser dashboardConfigFromView:v columns:3];
+    HADashboardConfigSection *section=cfg.sections.firstObject;
+    HAIPadTableCell *cell=[[HAIPadTableCell alloc] initWithFrame:CGRectMake(0,0,320,[HAIPadTableCell preferredHeightForSection:section width:320])];
+    [cell configureWithSection:section entities:@{}];[cell layoutSubviews];
+    NSUInteger targets=0;
+    for(UIView *sub in cell.contentView.subviews){
+        if(![sub isKindOfClass:[UIButton class]])continue;
+        targets++;
+        XCTAssertEqualWithAccuracy(CGRectGetWidth(sub.frame),CGRectGetWidth(cell.contentView.bounds),.1);
+        CGPoint farRight=CGPointMake(CGRectGetMaxX(sub.frame)-8,CGRectGetMidY(sub.frame));
+        XCTAssertTrue([cell.contentView hitTest:farRight withEvent:nil]==sub);
+    }
+    XCTAssertEqual(targets,2u);
+}
+- (void)testChartOverlayUsesConfiguredScreenFraction {
+    HAIPadDetails *d=[HAIPadDetails new];[d setValue:@{@"detail_width_percent":@92,@"detail_height_percent":@85} forKey:@"chartAppearance"];
+    [d setValue:@"История" forKey:@"sheetTitle"];d.view.frame=CGRectMake(0,0,1024,768);[d viewDidLayoutSubviews];
+    UIView *panel=[d valueForKey:@"panel"];
+    XCTAssertEqualWithAccuracy(panel.bounds.size.width,1024*.92,1);
+    XCTAssertEqualWithAccuracy(panel.bounds.size.height,768*.85,1);
+    XCTAssertTrue([[d.view hitTest:CGPointMake(2,2) withEvent:nil] isKindOfClass:[UIButton class]]);
+}
+
 @end

@@ -52,6 +52,7 @@ static NSDate *StatDate(id raw) {
 @property(nonatomic,strong) NSNumber *tariff;
 @property(nonatomic,strong) UIColor *costColor;
 @property(nonatomic,assign) BOOL firstMonthPartial;
+@property(nonatomic,copy) NSDictionary *chartAppearance;
 @end
 @implementation HAIPadDetails
 + (instancetype)openFrom:(UIView *)view title:(NSString *)title {
@@ -98,6 +99,10 @@ static NSDate *StatDate(id raw) {
     CGSize preferred=self.preferredContentSize;
     CGFloat w=MAX(0,MIN(b.size.width-32,preferred.width>0?preferred.width:650));
     CGFloat h=MAX(0,MIN(b.size.height-32,preferred.height>0?preferred.height:470));
+    if(self.chartAppearance){
+        w=MAX(0,MIN(b.size.width-24,b.size.width*DetailSize(self.chartAppearance,@"detail_width_percent",92,50,97)/100));
+        h=MAX(0,MIN(b.size.height-24,b.size.height*DetailSize(self.chartAppearance,@"detail_height_percent",85,50,97)/100));
+    }
     self.panel.frame=CGRectMake((b.size.width-w)/2,(b.size.height-h)/2,w,h); [self.panel viewWithTag:100].frame=CGRectMake(12,10,MAX(0,w-118),50); [self.panel viewWithTag:101].frame=CGRectMake(w-98,12,86,44);
     self.body.frame=CGRectMake(12,68,MAX(0,w-24),MAX(0,h-80)); self.notice.frame=self.body.bounds; self.graph.frame=self.body.bounds;
     if(self.monthly) [self layoutMonthly];
@@ -160,26 +165,46 @@ static NSDate *StatDate(id raw) {
     }];
 }
 + (void)showHistoryFrom:(UIView *)view title:(NSString *)title series:(NSArray *)series hours:(NSInteger)hours timeZone:(NSTimeZone *)zone {
+    [self showHistoryFrom:view title:title series:series hours:hours timeZone:zone appearance:@{}];
+}
++ (void)showHistoryFrom:(UIView *)view title:(NSString *)title series:(NSArray *)series hours:(NSInteger)hours timeZone:(NSTimeZone *)zone appearance:(NSDictionary *)appearance {
     HAIPadDetails *d=[self openFrom:view title:title]; if(!d)return;
+    d.chartAppearance=appearance ?: @{}; [d.view setNeedsLayout];
     hours=MAX(1,MIN(168,hours)); NSDate *end=[NSDate date],*start=[end dateByAddingTimeInterval:-hours*3600];
     NSMutableArray *results=[NSMutableArray array]; dispatch_group_t group=dispatch_group_create();
     for(NSDictionary *spec in series){
         NSString *eid=spec[@"entity"]; if(![eid isKindOfClass:[NSString class]]||!eid.length)continue;
+        NSUInteger index=results.count;[results addObject:[NSNull null]];
         dispatch_group_enter(group);
-        [[HAHistoryManager sharedManager] fetchHistoryForEntityId:eid startDate:start endDate:end maxPoints:1400 completion:^(NSArray *points,NSError *error){
+        [[HAHistoryManager sharedManager] fetchHistoryForEntityId:eid startDate:start endDate:end maxPoints:(NSUInteger)DetailSize(appearance,@"max_points",1800,100,3000) completion:^(NSArray *points,NSError *error){
             dispatch_async(dispatch_get_main_queue(),^{
-                if(!error && points.count){[results addObject:@{@"points":points,@"color":spec[@"color"] ?: [UIColor orangeColor],@"label":spec[@"title"] ?: eid,@"unit":spec[@"unit"] ?: @""}];}
+                if(!error && points.count){results[index]=@{@"points":points,@"color":spec[@"color"] ?: [UIColor orangeColor],@"label":spec[@"title"] ?: eid,@"unit":spec[@"unit"] ?: @""};}
                 dispatch_group_leave(group);
             });
         }];
     }
     dispatch_group_notify(group,dispatch_get_main_queue(),^{
+        [results removeObject:[NSNull null]];
+        if(d.closing)return;
         if(!results.count){d.notice.text=@"Нет данных за выбранный период";return;}
-        d.notice.hidden=YES; d.graph=[[HAGraphView alloc] initWithFrame:d.body.bounds]; d.graph.showAxisLabels=YES; d.graph.axisTextColor=DetailMuted(); d.graph.inspectionEnabled=YES; d.graph.displayTimeZone=zone; d.graph.axisTimeFormat=hours>24?@"dd.MM HH:mm":@"HH:mm"; d.graph.showsAreaFill=NO; d.graph.dataSeries=results; [d.body addSubview:d.graph]; [d.view setNeedsLayout];
+        d.notice.hidden=YES; d.graph=[[HAGraphView alloc] initWithFrame:d.body.bounds]; d.graph.showAxisLabels=YES; d.graph.axisTextColor=DetailMuted(); d.graph.inspectionEnabled=YES; d.graph.displayTimeZone=zone; d.graph.axisTimeFormat=hours>24?@"dd.MM HH:mm":@"HH:mm"; d.graph.showsAreaFill=NO;
+        d.graph.plotRightInset=DetailSize(appearance,@"plot_right_inset",28,0,90);
+        d.graph.axisFontSize=DetailSize(appearance,@"axis_font_size",15,9,22);
+        d.graph.graphLineWidth=DetailSize(appearance,@"line_width",1.3,.5,4);
+        d.graph.legendFontSize=DetailSize(appearance,@"legend_font_size",15,10,22);
+        NSNumber *decimals=[appearance[@"axis_decimals"] isKindOfClass:[NSNumber class]]?appearance[@"axis_decimals"]:nil;
+        d.graph.displayDecimals=decimals;
+        d.graph.requestedStartTime=start.timeIntervalSince1970;
+        d.graph.requestedEndTime=end.timeIntervalSince1970;
+        d.graph.dataSeries=results; [d.body addSubview:d.graph]; [d.view setNeedsLayout];
     });
 }
 + (void)showMonthlyFrom:(UIView *)view title:(NSString *)title entityId:(NSString *)entityId unit:(NSString *)unit color:(UIColor *)color tariff:(NSNumber *)tariff costColor:(UIColor *)costColor months:(NSInteger)months timeZone:(NSTimeZone *)zone {
+    [self showMonthlyFrom:view title:title entityId:entityId unit:unit color:color tariff:tariff costColor:costColor months:months timeZone:zone appearance:@{}];
+}
++ (void)showMonthlyFrom:(UIView *)view title:(NSString *)title entityId:(NSString *)entityId unit:(NSString *)unit color:(UIColor *)color tariff:(NSNumber *)tariff costColor:(UIColor *)costColor months:(NSInteger)months timeZone:(NSTimeZone *)zone appearance:(NSDictionary *)appearance {
     HAIPadDetails *d=[self openFrom:view title:title]; if(!d)return;
+    d.chartAppearance=appearance ?: @{}; [d.view setNeedsLayout];
     if(!entityId.length){d.notice.text=@"Датчик ещё не настроен";return;}
     months=MAX(1,MIN(12,months)); NSCalendar *cal=[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; cal.timeZone=zone ?: [NSTimeZone localTimeZone];
     NSDate *now=[NSDate date]; NSDateComponents *c=[cal components:NSCalendarUnitYear|NSCalendarUnitMonth fromDate:now]; c.day=1;
@@ -196,7 +221,7 @@ static NSDate *StatDate(id raw) {
         dispatch_async(dispatch_get_main_queue(),^{
             if(error||![result isKindOfClass:[NSDictionary class]]){d.notice.text=@"Статистика недоступна";return;}
             NSArray *stats=[result[entityId] isKindOfClass:[NSArray class]]?result[entityId]:@[];
-            NSDateFormatter *fmt=[NSDateFormatter new]; fmt.locale=[NSLocale localeWithLocaleIdentifier:@"ru_RU"]; fmt.timeZone=cal.timeZone; fmt.dateFormat=@"MMM yy";
+            NSDateFormatter *fmt=[NSDateFormatter new]; fmt.locale=[NSLocale localeWithLocaleIdentifier:@"ru_RU"]; fmt.timeZone=cal.timeZone; fmt.dateFormat=months>8?@"LLL":@"MMM yy";
             // HA returned the requested target unit. No second Wh conversion.
             NSMutableArray *data=[NSMutableArray array]; BOOL any=NO;
             for(NSInteger i=0;i<months;i++){
@@ -206,7 +231,7 @@ static NSDate *StatDate(id raw) {
                 for(NSDictionary *row in stats){if(![row isKindOfClass:[NSDictionary class]])continue;NSDate *date=StatDate(row[@"start"]);id change=row[@"change"];if(date && [date compare:a]!=NSOrderedAscending && [date compare:b]==NSOrderedAscending && [change isKindOfClass:[NSNumber class]] && isfinite([change doubleValue]) && [change doubleValue]>=0){value=change;break;}}
                 if(value && !any && i>0) d.firstMonthPartial=YES;
                 if(value)any=YES;
-                [data addObject:@{@"name":[fmt stringFromDate:a],@"value":value ?: [NSNull null],@"current":@(i==months-1)}];
+                [data addObject:@{@"name":months>8?[NSString stringWithFormat:@"%@ %02ld",[fmt stringFromDate:a],(long)([cal component:NSCalendarUnitYear fromDate:a]%100)]:[fmt stringFromDate:a],@"value":value ?: [NSNull null],@"current":@(i==months-1)}];
             }
             if(!any){d.notice.text=@"Нет долгосрочной статистики";return;}
             d.unit=[unit isEqual:@"kWh"]?@"кВт·ч":unit; d.barColor=color ?: [UIColor orangeColor];d.monthly=data;d.notice.hidden=YES;[d.view setNeedsLayout];
@@ -227,10 +252,10 @@ static NSDate *StatDate(id raw) {
         BOOL current=[r[@"current"] boolValue]; CGFloat bh=n && n.doubleValue>0?MAX(2,available*n.doubleValue/max):0;
         if(current){UIView *bg=[[UIView alloc] initWithFrame:CGRectMake(i*col+2,29,MAX(0,col-4),MAX(0,h-57))]; bg.backgroundColor=[self.barColor colorWithAlphaComponent:.09];bg.layer.cornerRadius=8;[self.body insertSubview:bg atIndex:0];}
         if(bh>0){UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(i*col+col*.15,base-bh,col*.7,bh)];bar.backgroundColor=current?[self.barColor colorWithAlphaComponent:.70]:self.barColor;bar.layer.cornerRadius=4;if(current){bar.layer.borderWidth=1.5;bar.layer.borderColor=self.barColor.CGColor;}[self.body addSubview:bar];}
-        UILabel *val=DetailLabel(n?[number stringFromNumber:n]:@"—",MAX(14,MIN(23,col*.23)),DetailForeground()); val.adjustsFontSizeToFitWidth=YES; val.minimumScaleFactor=.6; val.numberOfLines=1; val.frame=CGRectMake(i*col+1,base-bh-28,MAX(0,col-2),26);[self.body addSubview:val];
+        UILabel *val=DetailLabel(n?[number stringFromNumber:n]:@"—",DetailSize(self.chartAppearance,@"monthly_value_font_size",MAX(14,MIN(23,col*.23)),10,30),DetailForeground()); val.adjustsFontSizeToFitWidth=YES; val.minimumScaleFactor=.6; val.numberOfLines=1; val.frame=CGRectMake(i*col+1,base-bh-28,MAX(0,col-2),26);[self.body addSubview:val];
         NSString *cost=(n && self.tariff && isfinite(n.doubleValue*self.tariff.doubleValue))?[NSString stringWithFormat:@"%@ ₽",[number stringFromNumber:@(n.doubleValue*self.tariff.doubleValue)]]:@"—";
-        if(self.tariff){UILabel *money=DetailLabel(cost,MAX(12,MIN(18,col*.19)),self.costColor ?: DetailGreen());money.numberOfLines=1;money.adjustsFontSizeToFitWidth=YES;money.minimumScaleFactor=.6;money.frame=CGRectMake(i*col+1,base+5,MAX(0,col-2),25);[self.body addSubview:money];}
-        UILabel *name=DetailLabel(current?[r[@"name"] stringByAppendingString:@" *"]:r[@"name"],MAX(12,MIN(16,col*.17)),current?self.barColor:DetailMuted()); name.numberOfLines=1;name.adjustsFontSizeToFitWidth=YES;name.frame=CGRectMake(i*col+1,base+34,MAX(0,col-2),24);[self.body addSubview:name];
+        if(self.tariff){UILabel *money=DetailLabel(cost,DetailSize(self.chartAppearance,@"monthly_cost_font_size",MAX(12,MIN(18,col*.19)),9,26),self.costColor ?: DetailGreen());money.numberOfLines=1;money.adjustsFontSizeToFitWidth=YES;money.minimumScaleFactor=.6;money.frame=CGRectMake(i*col+1,base+5,MAX(0,col-2),25);[self.body addSubview:money];}
+        UILabel *name=DetailLabel(current?[r[@"name"] stringByAppendingString:@" *"]:r[@"name"],DetailSize(self.chartAppearance,@"monthly_month_font_size",MAX(12,MIN(16,col*.17)),9,24),current?self.barColor:DetailMuted()); name.numberOfLines=1;name.adjustsFontSizeToFitWidth=YES;name.frame=CGRectMake(i*col+1,base+34,MAX(0,col-2),24);[self.body addSubview:name];
     }
     NSString *footer=self.firstMonthPartial?@"* Текущий месяц · — нет данных. Первый доступный месяц проверьте на стартовые показания.":@"* Текущий месяц (не завершён) · — нет данных";
     UILabel *foot=DetailLabel(footer,13,DetailMuted()); foot.frame=CGRectMake(0,h-28,w,28);[self.body addSubview:foot];

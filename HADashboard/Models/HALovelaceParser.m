@@ -65,6 +65,7 @@ static NSInteger HACardFeatureRows(NSUInteger featureCount, NSString *position) 
     self = [super init];
     if (self) {
         _title = HASafeDictString(dict, @"title", @"Home");
+        _ipadMenu = [dict[@"ipad_menu"] isKindOfClass:[NSDictionary class]] ? [dict[@"ipad_menu"] copy] : @{};
 
         NSArray *viewDicts = HASafeDictArrayOrNil(dict, @"views");
         if (viewDicts) {
@@ -1286,6 +1287,12 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         compositeType = @"graph";
         // history-graph uses "title" (already captured in sectionTitle/section.title)
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
+        if([cardType isEqualToString:@"custom:ipad-graph"]){
+            graphProps[@"detail_on_tap"]=[card[@"detail_on_tap"] isKindOfClass:[NSNumber class]]?card[@"detail_on_tap"]:@YES;
+            if([card[@"detail_title"] isKindOfClass:[NSString class]])graphProps[@"detail_title"]=card[@"detail_title"];
+            if([card[@"detail_appearance"] isKindOfClass:[NSDictionary class]])graphProps[@"detail_appearance"]=card[@"detail_appearance"];
+            if([card[@"detail_hours"] isKindOfClass:[NSNumber class]])graphProps[@"detail_hours"]=card[@"detail_hours"];
+        }
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
         for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill"]) {

@@ -33,6 +33,7 @@
 #import "HAClockCardCell.h"
 #import "HAGlanceCardCell.h"
 #import "HAIPadTableCell.h"
+#import "HAIPadDetails.h"
 #import "HAAction.h"
 #import "HAActionDispatcher.h"
 #import "HAMarkdownCardCell.h"
@@ -73,8 +74,14 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 @property (nonatomic, assign) BOOL lovelaceLoaded;
 @property (nonatomic, assign) BOOL lovelaceFetchDone; // YES after fetch succeeds or fails
 @property (nonatomic, assign) BOOL usesColumnarLayout;
-@property (nonatomic, strong) UITapGestureRecognizer *kioskExitTap;
-@property (nonatomic, strong) NSTimer *kioskHideTimer;
+@property (nonatomic, strong) UIScreenEdgePanGestureRecognizer *drawerEdgePan;
+@property (nonatomic, strong) UIView *drawerOverlay;
+@property (nonatomic, strong) UIView *drawerPanel;
+@property (nonatomic, strong) UIScrollView *drawerScroll;
+@property (nonatomic, strong) UILabel *drawerTitle;
+@property (nonatomic, strong) UIButton *drawerSettings;
+@property (nonatomic, strong) NSArray<UIButton *> *drawerRows;
+@property (nonatomic, copy) NSArray<NSDictionary *> *drawerDashboards;
 @property (nonatomic, strong) HAProximityWakeController *proximityWakeController;
 @property (nonatomic, strong) NSLayoutConstraint *viewPickerTopConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *collectionViewTopToPickerConstraint;
@@ -136,25 +143,9 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     UIBarButtonItem *titleItem = [[UIBarButtonItem alloc] initWithCustomView:self.titleButton];
     self.navigationItem.leftBarButtonItem = titleItem;
 
-    // Settings button (gear icon)
-    UIBarButtonItem *settingsButton;
-    if (@available(iOS 13.0, *)) {
-        UIImage *gearImage = [UIImage systemImageNamed:@"gearshape"];
-        settingsButton = [[UIBarButtonItem alloc] initWithImage:gearImage style:UIBarButtonItemStylePlain
-            target:self action:@selector(settingsTapped)];
-    } else {
-        // Render MDI cog glyph as a template image for a clean monochrome icon on iOS 9-12
-        UIImage *cogImage = [self renderMDIIcon:@"cog" size:22];
-        if (cogImage) {
-            settingsButton = [[UIBarButtonItem alloc] initWithImage:cogImage style:UIBarButtonItemStylePlain
-                target:self action:@selector(settingsTapped)];
-        } else {
-            settingsButton = [[UIBarButtonItem alloc] initWithTitle:HALocalizedString(@"dashboard.settings_button_fallback", @"Fallback nav bar button title on pre-iOS 13 devices when the gear glyph can't be rendered. Opens Settings.")
-                style:UIBarButtonItemStylePlain target:self action:@selector(settingsTapped)];
-        }
-    }
-    settingsButton.tintColor = [HATheme primaryTextColor];
-    self.navigationItem.rightBarButtonItem = settingsButton;
+    // The title opens the same drawer as the edge swipe, including outside kiosk mode.
+    self.titleButton.accessibilityLabel = @"Меню";
+    self.navigationItem.rightBarButtonItem = nil;
 
     [self setupViewPicker];
     [self setupConnectionBar];
@@ -169,24 +160,12 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
             forSupplementaryViewOfKind:UICollectionElementKindSectionHeader
                    withReuseIdentifier:kSectionHeaderReuseId];
 
-    // Kiosk exit gesture: triple-tap anywhere to temporarily show nav bar
-    self.kioskExitTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(kioskExitTapped)];
-    self.kioskExitTap.numberOfTapsRequired = 3;
-    {
-        // Invisible tap target at the top of the screen.
-        // Inserted BELOW the view picker in z-order so it does not steal
-        // touches from the segmented control (which sits at y 68–100).
-        UIView *tapArea = [[UIView alloc] init];
-        tapArea.translatesAutoresizingMaskIntoConstraints = NO;
-        tapArea.backgroundColor = [UIColor clearColor];
-        [self.view insertSubview:tapArea belowSubview:self.viewPicker];
-        [self.view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[t]|" options:0 metrics:nil views:@{@"t": tapArea}]];
-        [self.view addConstraint:[NSLayoutConstraint constraintWithItem:tapArea attribute:NSLayoutAttributeTop
-            relatedBy:NSLayoutRelationEqual toItem:self.view attribute:NSLayoutAttributeTop multiplier:1 constant:0]];
-        [self.view addConstraint:[NSLayoutConstraint constraintWithItem:tapArea attribute:NSLayoutAttributeHeight
-            relatedBy:NSLayoutRelationEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:120]];
-        [tapArea addGestureRecognizer:self.kioskExitTap];
-    }
+    // Only the very left screen edge opens the drawer. Ordinary horizontal
+    // swipes continue to page through dashboard views.
+    self.drawerEdgePan = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(handleDrawerEdge:)];
+    self.drawerEdgePan.edges = UIRectEdgeLeft;
+    self.drawerEdgePan.delegate = self;
+    [self.view addGestureRecognizer:self.drawerEdgePan];
 
     // Bottom sheet delegate for entity detail modals (iOS 9-14)
     self.bottomSheetDelegate = [[HABottomSheetTransitioningDelegate alloc] init];
@@ -224,6 +203,8 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     self.viewPagingPan.delegate = self;
     [self.collectionView addGestureRecognizer:self.viewPagingPan];
     [self.collectionView.panGestureRecognizer requireGestureRecognizerToFail:self.viewPagingPan];
+    [self.viewPagingPan requireGestureRecognizerToFail:self.drawerEdgePan];
+    [self.collectionView.panGestureRecognizer requireGestureRecognizerToFail:self.drawerEdgePan];
 
     // Long press on collection view cells: open entity detail
     self.longPressGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
@@ -361,8 +342,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [self.kioskHideTimer invalidate];
-    self.kioskHideTimer = nil;
+    [self closeDrawer];
     [self.proximityWakeController stop];
     self.proximityWakeController = nil;
 
@@ -376,6 +356,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.backgroundGradient.frame = self.view.bounds;
+    [self layoutDrawer];
 }
 
 - (void)didReceiveMemoryWarning {
@@ -1930,47 +1911,20 @@ static inline NSString *HANormalizeState(id val) {
 }
 
 - (void)showKioskToast {
-    if (self.kioskToast && self.kioskToast.superview) return;
+    if (self.drawerOverlay || !self.view.window || (self.kioskToast && self.kioskToast.superview)) return;
     __weak typeof(self) weakSelf = self;
     self.kioskToast = [HAToastView showInView:self.view
         message:HALocalizedString(@"dashboard.kiosk_toast.message", @"Toast shown when the dashboard opens in kiosk mode, explaining how to leave it.")
         subtitle:HALocalizedString(@"dashboard.kiosk_toast.subtitle", @"Second line of the kiosk-mode toast; tapping the toast opens Settings.")
         duration:5.0
         tapAction:^{
-            [weakSelf.navigationController setNavigationBarHidden:NO animated:NO];
-            [weakSelf settingsTapped];
+            [weakSelf openDrawer];
         }];
 }
 
 - (void)dismissKioskToast {
     [self.kioskToast dismiss];
     self.kioskToast = nil;
-}
-
-- (void)kioskExitTapped {
-    if (![[HAAuthManager sharedManager] isKioskMode]) return;
-    // Temporarily show nav bar and restore normal layout
-    [self.navigationController setNavigationBarHidden:NO animated:YES];
-    [self updateDashboardViewPickerVisibility];
-    [UIView animateWithDuration:0.3 animations:^{
-        [self.view layoutIfNeeded];
-    }];
-    [self.kioskHideTimer invalidate];
-    self.kioskHideTimer = [NSTimer scheduledTimerWithTimeInterval:8.0
-                                                          target:self
-                                                        selector:@selector(kioskHideTimerFired)
-                                                        userInfo:nil
-                                                         repeats:NO];
-}
-
-- (void)kioskHideTimerFired {
-    if ([[HAAuthManager sharedManager] isKioskMode]) {
-        [self.navigationController setNavigationBarHidden:YES animated:YES];
-        [self updateDashboardViewPickerVisibility];
-        [UIView animateWithDuration:0.3 animations:^{
-            [self.view layoutIfNeeded];
-        }];
-    }
 }
 
 - (void)authDidUpdate:(NSNotification *)notification {
@@ -1996,6 +1950,8 @@ static inline NSString *HANormalizeState(id val) {
 
 - (void)settingsTapped {
     HASettingsViewController *settings = [[HASettingsViewController alloc] init];
+    [self closeDrawer];
+    [self.navigationController setNavigationBarHidden:NO animated:NO];
     [self.navigationController pushViewController:settings animated:YES];
 }
 
@@ -2003,7 +1959,7 @@ static inline NSString *HANormalizeState(id val) {
 
 - (void)updateTitleButtonText:(NSString *)name {
     NSString *display = (name.length > 0) ? name : HALocalizedString(@"dashboard.default_title", @"Fallback dashboard title/name used throughout the title button and dashboard switcher when none is set.");
-    [self.titleButton setTitle:[NSString stringWithFormat:@"%@ \u25BE", display] forState:UIControlStateNormal];
+    [self.titleButton setTitle:[NSString stringWithFormat:@"☰  %@", display] forState:UIControlStateNormal];
     [self.titleButton sizeToFit];
 }
 
@@ -2018,37 +1974,115 @@ static inline NSString *HANormalizeState(id val) {
 }
 
 - (void)titleTapped:(UIButton *)sender {
-    if (!self.availableDashboards || self.availableDashboards.count <= 1) return;
+    [self openDrawer];
+}
 
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil
-                                                                   message:nil
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+#pragma mark - Side drawer
 
-    NSString *currentPath = [[HAAuthManager sharedManager] selectedDashboardPath];
-
-    for (NSDictionary *dashboard in self.availableDashboards) {
-        NSString *title = dashboard[@"title"] ?: HALocalizedString(@"dashboard.untitled_fallback", @"Fallback dashboard name in the dashboard-switcher action sheet when a dashboard has no title.");
-        NSString *urlPath = dashboard[@"url_path"];
-
-        BOOL isSelected = [urlPath isEqualToString:currentPath] ||
-                          (urlPath == nil && currentPath == nil);
-        NSString *displayTitle = isSelected ? [NSString stringWithFormat:@"\u2713 %@", title] : title;
-
-        UIAlertAction *action = [UIAlertAction actionWithTitle:displayTitle
-                                                         style:UIAlertActionStyleDefault
-                                                       handler:^(UIAlertAction *a) {
-            [self switchToDashboard:urlPath title:title];
-        }];
-        [alert addAction:action];
+- (NSDictionary *)drawerConfig {
+    return self.lovelaceDashboard.ipadMenu ?: @{};
+}
+- (CGFloat)drawerNumber:(NSString *)key fallback:(CGFloat)fallback min:(CGFloat)min max:(CGFloat)max {
+    id raw=[self drawerConfig][key];
+    return [raw isKindOfClass:[NSNumber class]] && isfinite([raw doubleValue]) ? MAX(min,MIN(max,[raw doubleValue])) : fallback;
+}
+- (NSString *)drawerText:(NSString *)key fallback:(NSString *)fallback {
+    id raw=[self drawerConfig][key];
+    return [raw isKindOfClass:[NSString class]] && [raw length] ? raw : fallback;
+}
+- (UIColor *)drawerColor:(NSString *)key fallback:(UIColor *)fallback {
+    id raw=[self drawerConfig][key];
+    return [raw isKindOfClass:[NSString class]] ? ([HATheme colorFromStringOrNil:raw] ?: fallback) : fallback;
+}
+- (UIButton *)drawerButton:(NSString *)title icon:(NSString *)icon selected:(BOOL)selected action:(SEL)action {
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];
+    UIColor *fg=[self drawerColor:@"text_color" fallback:[UIColor colorWithWhite:.96 alpha:1]];
+    UIColor *accent=[self drawerColor:@"selected_text_color" fallback:[UIColor colorWithRed:.42 green:.78 blue:1 alpha:1]];
+    b.tintColor=selected?accent:fg; [b setTitleColor:b.tintColor forState:UIControlStateNormal];
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font=[UIFont systemFontOfSize:[self drawerNumber:@"font_size" fallback:19 min:13 max:30] weight:UIFontWeightSemibold];
+    b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=.65;
+    b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
+    b.contentEdgeInsets=UIEdgeInsetsMake(0,14,0,14);
+    UIImage *image=[self renderMDIIcon:icon size:24];
+    if(image){[b setImage:image forState:UIControlStateNormal];b.titleEdgeInsets=UIEdgeInsetsMake(0,12,0,0);}
+    b.backgroundColor=selected?[self drawerColor:@"selected_color" fallback:[UIColor colorWithRed:.10 green:.30 blue:.46 alpha:1]]:[UIColor clearColor];
+    b.layer.cornerRadius=9; b.accessibilityTraits |= selected?UIAccessibilityTraitSelected:0;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;
+}
+- (void)layoutDrawer {
+    if(!self.drawerOverlay)return;
+    CGRect bounds=self.drawerOverlay.bounds;
+    CGFloat w=MIN(MAX(0,bounds.size.width-44),[self drawerNumber:@"width" fallback:300 min:220 max:440]);
+    CGFloat h=bounds.size.height;
+    self.drawerPanel.bounds=CGRectMake(0,0,w,h);
+    self.drawerPanel.center=CGPointMake(w/2,h/2);
+    CGFloat top=24,bottom=20;
+    if(@available(iOS 11.0,*)){top=MAX(top,self.drawerOverlay.safeAreaInsets.top+8);bottom=MAX(bottom,self.drawerOverlay.safeAreaInsets.bottom+8);}
+    CGFloat rowHeight=[self drawerNumber:@"row_height" fallback:56 min:44 max:84];
+    self.drawerTitle.frame=CGRectMake(18,top,MAX(0,w-36),60);
+    self.drawerSettings.frame=CGRectMake(12,MAX(top+60,h-bottom-rowHeight),MAX(0,w-24),rowHeight);
+    CGFloat y=top+66;
+    self.drawerScroll.frame=CGRectMake(0,y,w,MAX(0,CGRectGetMinY(self.drawerSettings.frame)-y-6));
+    CGFloat yy=0;
+    for(UIButton *row in self.drawerRows){row.frame=CGRectMake(12,yy,MAX(0,w-24),rowHeight);yy+=rowHeight+5;}
+    self.drawerScroll.contentSize=CGSizeMake(w,yy);
+}
+- (void)openDrawer {
+    if(self.drawerOverlay || !self.view.window || self.presentedViewController || self.navigationController.topViewController!=self)return;
+    [self dismissKioskToast];
+    UIView *host=self.navigationController.view ?: self.view;
+    UIView *overlay=[[UIView alloc] initWithFrame:host.bounds];overlay.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;overlay.accessibilityViewIsModal=YES;
+    self.drawerOverlay=overlay;
+    UIButton *backdrop=[UIButton buttonWithType:UIButtonTypeCustom];backdrop.frame=overlay.bounds;backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:[self drawerNumber:@"dim_opacity" fallback:.60 min:.2 max:.85]];
+    backdrop.accessibilityLabel=@"Закрыть меню";[backdrop addTarget:self action:@selector(closeDrawer) forControlEvents:UIControlEventTouchUpInside];[overlay addSubview:backdrop];
+    self.drawerPanel=[UIView new];self.drawerPanel.backgroundColor=[self drawerColor:@"background_color" fallback:[UIColor colorWithRed:.13 green:.16 blue:.20 alpha:1]];self.drawerPanel.clipsToBounds=YES;[overlay addSubview:self.drawerPanel];
+    UISwipeGestureRecognizer *left=[[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(closeDrawer)];left.direction=UISwipeGestureRecognizerDirectionLeft;[overlay addGestureRecognizer:left];
+    self.drawerTitle=[UILabel new];self.drawerTitle.text=[self drawerText:@"title" fallback:self.lovelaceDashboard.title ?: @"Home"];self.drawerTitle.textColor=[self drawerColor:@"text_color" fallback:[UIColor whiteColor]];self.drawerTitle.font=[UIFont boldSystemFontOfSize:[self drawerNumber:@"title_font_size" fallback:24 min:16 max:34]];self.drawerTitle.adjustsFontSizeToFitWidth=YES;self.drawerTitle.minimumScaleFactor=.65;[self.drawerPanel addSubview:self.drawerTitle];
+    self.drawerScroll=[UIScrollView new];self.drawerScroll.alwaysBounceVertical=NO;[self.drawerPanel addSubview:self.drawerScroll];
+    NSMutableArray *rows=[NSMutableArray array];
+    for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++){
+        HALovelaceView *v=self.lovelaceDashboard.views[i];
+        UIButton *row=[self drawerButton:v.title ?: @"—" icon:[v.icon isKindOfClass:[NSString class]]?v.icon:@"mdi:view-dashboard" selected:i==self.selectedViewIndex action:@selector(drawerViewSelected:)];
+        row.tag=(NSInteger)i;[self.drawerScroll addSubview:row];[rows addObject:row];
     }
-
-    [alert addAction:[UIAlertAction actionWithTitle:HALocalizedString(@"action.cancel", @"Cancel button in alerts and action sheets throughout Settings.") style:UIAlertActionStyleCancel handler:nil]];
-
-    // iPad: present as popover from title button
-    alert.popoverPresentationController.sourceView = self.titleButton;
-    alert.popoverPresentationController.sourceRect = self.titleButton.bounds;
-
-    [self presentViewController:alert animated:YES completion:nil];
+    id others=[self drawerConfig][@"show_other_dashboards"];
+    NSMutableArray *dashboards=[NSMutableArray array];
+    NSString *current=[[HAAuthManager sharedManager] selectedDashboardPath];
+    if(![others isKindOfClass:[NSNumber class]] || [others boolValue]){
+        for(id raw in self.availableDashboards){
+            if(![raw isKindOfClass:[NSDictionary class]])continue;
+            NSDictionary *dashboard=raw;
+            NSString *path=[dashboard[@"url_path"] isKindOfClass:[NSString class]]?dashboard[@"url_path"]:nil;
+            if([path isEqualToString:current] || (!path && !current))continue;
+            NSString *title=[dashboard[@"title"] isKindOfClass:[NSString class]]?dashboard[@"title"]:@"—";
+            UIButton *row=[self drawerButton:title icon:@"mdi:view-dashboard-outline" selected:NO action:@selector(drawerDashboardSelected:)];
+            row.tag=(NSInteger)dashboards.count;[dashboards addObject:dashboard];[self.drawerScroll addSubview:row];[rows addObject:row];
+        }
+    }
+    self.drawerRows=rows; self.drawerDashboards=dashboards;
+    self.drawerSettings=[self drawerButton:[self drawerText:@"settings_title" fallback:HALocalizedString(@"settings.nav_title", @"Navigation bar title for the Settings screen.")] icon:@"mdi:cog" selected:NO action:@selector(settingsTapped)];
+    [self.drawerPanel addSubview:self.drawerSettings];
+    [host addSubview:overlay];[self layoutDrawer];self.drawerPanel.transform=CGAffineTransformMakeTranslation(-self.drawerPanel.bounds.size.width,0);backdrop.alpha=0;
+    [UIView animateWithDuration:.20 animations:^{self.drawerPanel.transform=CGAffineTransformIdentity;backdrop.alpha=1;}];
+}
+- (void)closeDrawer {
+    [self.drawerOverlay removeFromSuperview];self.drawerOverlay=nil;self.drawerPanel=nil;self.drawerTitle=nil;self.drawerScroll=nil;self.drawerSettings=nil;self.drawerRows=nil;self.drawerDashboards=nil;
+}
+- (void)drawerViewSelected:(UIButton *)sender {
+    NSUInteger i=(NSUInteger)sender.tag;[self closeDrawer];[self selectDashboardViewAtIndex:i];
+}
+- (void)drawerDashboardSelected:(UIButton *)sender {
+    if(sender.tag<0 || (NSUInteger)sender.tag>=self.drawerDashboards.count)return;
+    NSDictionary *d=self.drawerDashboards[(NSUInteger)sender.tag];NSString *path=[d[@"url_path"] isKindOfClass:[NSString class]]?d[@"url_path"]:nil;
+    NSString *title=[d[@"title"] isKindOfClass:[NSString class]]?d[@"title"]:nil;
+    [self closeDrawer];[self switchToDashboard:path title:title];
+}
+- (void)handleDrawerEdge:(UIScreenEdgePanGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateEnded)return;
+    CGPoint delta=[gesture translationInView:self.view];
+    if(delta.x>35 && delta.x>fabs(delta.y)*1.2)[self openDrawer];
 }
 
 - (void)switchToDashboard:(NSString *)urlPath title:(NSString *)title {
@@ -2112,16 +2146,22 @@ static inline NSString *HANormalizeState(id val) {
     if (sender.selectedSegmentIndex >= 0) [self selectDashboardViewAtIndex:(NSUInteger)sender.selectedSegmentIndex];
 }
 - (void)handleViewPaging:(UIPanGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    if (gesture.state != UIGestureRecognizerStateEnded || self.drawerOverlay || self.presentedViewController) return;
     CGPoint delta = [gesture translationInView:self.collectionView];
     if (fabs(delta.x) < 60 || fabs(delta.x) < fabs(delta.y) * 1.5) return;
     NSInteger next = (NSInteger)self.selectedViewIndex + (delta.x < 0 ? 1 : -1);
     if (next >= 0) [self selectDashboardViewAtIndex:(NSUInteger)next];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture) return YES;
-    for (UIView *view = touch.view; view && view != self.collectionView; view = view.superview) {
-        if ([view isKindOfClass:[UIControl class]] || [view isKindOfClass:[UIScrollView class]]) return NO;
+    if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture && gestureRecognizer != self.drawerEdgePan) return YES;
+    if(self.drawerOverlay)return NO;
+    for (UIView *view = touch.view; view && view != self.collectionView && view != self.view; view = view.superview) {
+        // Buttons and chart tap zones can safely cancel their tap on a horizontal
+        // pan; switches, sliders, text inputs and nested scrolling views cannot.
+        if ([view isKindOfClass:[UISwitch class]] || [view isKindOfClass:[UISlider class]] ||
+            [view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UISegmentedControl class]] ||
+            [view isKindOfClass:[UIScrollView class]]) return NO;
+        if (gestureRecognizer == self.doubleTapGesture && [view isKindOfClass:[UIControl class]]) return NO;
     }
     return YES;
 }
@@ -2481,8 +2521,31 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
 
     // The tablet weather cell handles forecast and measured-temperature taps itself.
     if ([ct isEqualToString:@"weather-forecast"] && (item.customProperties[@"actual_temperature"] || item.customProperties[@"forecast_detail_days"])) return;
-    // Graph cards: resolve primary entity from section
-    if ([ct isEqualToString:@"graph"]) return;
+    // Native tablet graphs open their detail window by a single tap.
+    if ([ct isEqualToString:@"graph"]) {
+        HADashboardConfigSection *section=item.entitiesSection ?: [self sectionAtIndex:indexPath.section];
+        NSDictionary *props=section.customProperties;
+        if(![props[@"detail_on_tap"] boolValue])return;
+        NSMutableArray *series=[NSMutableArray array];
+        NSArray *configs=[props[@"entityConfigs"] isKindOfClass:[NSArray class]]?props[@"entityConfigs"]:@[];
+        NSDictionary *all=[[HAConnectionManager sharedManager] allEntities];
+        for(NSUInteger i=0;i<section.entityIds.count && series.count<4;i++){
+            NSString *eid=section.entityIds[i]; NSDictionary *spec=i<configs.count && [configs[i] isKindOfClass:[NSDictionary class]]?configs[i]:@{};
+            if([spec[@"show_graph"] isKindOfClass:[NSNumber class]] && ![spec[@"show_graph"] boolValue])continue;
+            HAEntity *sensor=all[eid];
+            UIColor *color=[spec[@"color"] isKindOfClass:[NSString class]]?[HATheme colorFromStringOrNil:spec[@"color"]]:nil;
+            NSString *label=[spec[@"name"] isKindOfClass:[NSString class]]?spec[@"name"]:sensor.friendlyName;
+            NSString *unit=sensor.unitOfMeasurement ?: @"";
+            if([unit isEqual:@"W"])unit=@"Вт";
+            [series addObject:@{@"entity":eid,@"color":color ?: [UIColor colorWithRed:1 green:.78 blue:.14 alpha:1],@"title":label ?: eid,@"unit":unit}];
+        }
+        NSDictionary *appearance=[props[@"detail_appearance"] isKindOfClass:[NSDictionary class]]?props[@"detail_appearance"]:@{};
+        NSInteger hours=[props[@"detail_hours"] isKindOfClass:[NSNumber class]]?[props[@"detail_hours"] integerValue]:24;
+        NSString *title=[props[@"detail_title"] isKindOfClass:[NSString class]]?props[@"detail_title"]:(section.title.length?section.title:@"История");
+        NSTimeZone *zone=[props[@"time_zone"] isKindOfClass:[NSString class]]?[NSTimeZone timeZoneWithName:props[@"time_zone"]]:[NSTimeZone localTimeZone];
+        if(series.count)[HAIPadDetails showHistoryFrom:[collectionView cellForItemAtIndexPath:indexPath] title:title series:series hours:hours timeZone:zone appearance:appearance];
+        return;
+    }
 
     // Calendar card: interactions handled internally
     if ([ct isEqualToString:@"calendar"]) return;
@@ -2610,8 +2673,12 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer == self.drawerEdgePan) {
+        CGPoint velocity=[self.drawerEdgePan velocityInView:self.view];
+        return !self.drawerOverlay && !self.presentedViewController && velocity.x>0 && velocity.x>fabs(velocity.y)*1.2;
+    }
     if (gestureRecognizer == self.viewPagingPan) {
-        if (self.lovelaceDashboard.views.count < 2) return NO;
+        if (self.drawerOverlay || self.presentedViewController || self.lovelaceDashboard.views.count < 2) return NO;
         CGPoint velocity = [self.viewPagingPan velocityInView:self.collectionView];
         return fabs(velocity.x) > fabs(velocity.y) * 1.5;
     }

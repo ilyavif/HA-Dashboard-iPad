@@ -21,7 +21,7 @@
 "settings.toast.language_changed" = "Язык изменён";
 "settings.section.display.title" = "ЭКРАН";
 "settings.section.kiosk_mode.title" = "Режим киоска";
-"settings.section.kiosk_mode.help" = "Скрывает панель навигации и не даёт экрану погаснуть. Трижды коснитесь верхней части экрана, чтобы временно показать элементы управления.\n\nДля полной блокировки включите «Гид-доступ» в настройках iPad («Универсальный доступ» → «Гид-доступ»), затем трижды нажмите кнопку «Домой» в приложении.";
+"settings.section.kiosk_mode.help" = "Скрывает панель навигации и не даёт экрану погаснуть. Смахните от левого края экрана, чтобы открыть меню и настройки.\n\nДля полной блокировки включите «Гид-доступ» в настройках iPad («Универсальный доступ» → «Гид-доступ»), затем трижды нажмите кнопку «Домой» в приложении.";
 "settings.section.wake_on_touch.title" = "Пробуждение касанием";
 "settings.section.wake_on_touch.help" = "Затемняет экран через 60 секунд бездействия. Для пробуждения коснитесь экрана в любом месте.";
 "settings.section.demo_mode.title" = "Деморежим";
@@ -226,8 +226,8 @@
 "cell.alarm.state.triggered" = "ТРЕВОГА";
 "cell.alarm.state.unknown" = "Неизвестно";
 "dashboard.settings_button_fallback" = "Настройки";
-"dashboard.kiosk_toast.message" = "Режим киоска включён. Для выхода трижды коснитесь верхней части экрана.";
-"dashboard.kiosk_toast.subtitle" = "Коснитесь для открытия настроек";
+"dashboard.kiosk_toast.message" = "Режим киоска включён. Смахните от левого края для меню.";
+"dashboard.kiosk_toast.subtitle" = "Коснитесь для открытия меню";
 "dashboard.status.disconnected" = "Нет подключения";
 "dashboard.status.disconnected_reconnecting" = "Нет подключения. Переподключение…";
 "dashboard.section.other" = "Другое";
