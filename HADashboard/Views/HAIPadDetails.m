@@ -48,6 +48,8 @@ static NSDate *StatDate(id raw) {
 @property(nonatomic,copy) void (^confirmAction)(void);
 @property(nonatomic,copy) NSArray<NSString *> *choices;
 @property(nonatomic,copy) void (^choiceAction)(NSString *);
+@property(nonatomic,strong) NSMutableIndexSet *multipleSelection;
+@property(nonatomic,copy) void (^multipleAction)(NSIndexSet *);
 @property(nonatomic,assign) BOOL closing;
 @property(nonatomic,strong) NSNumber *tariff;
 @property(nonatomic,strong) UIColor *costColor;
@@ -114,7 +116,7 @@ static NSDate *StatDate(id raw) {
     }
 }
 - (void)close {
-    if(self.closing)return; self.closing=YES; self.confirmAction=nil; self.choiceAction=nil;
+    if(self.closing)return; self.closing=YES; self.confirmAction=nil; self.choiceAction=nil; self.multipleAction=nil;
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 - (void)confirmed {
@@ -127,6 +129,30 @@ static NSDate *StatDate(id raw) {
     self.closing=YES; NSString *choice=self.choices[sender.tag];
     void (^action)(NSString *)=self.choiceAction; self.choiceAction=nil;
     [self dismissViewControllerAnimated:YES completion:^{if(action)action(choice);}];
+}
+- (void)toggleMultiple:(UIButton *)sender {
+    if(sender.tag<0 || (NSUInteger)sender.tag>=self.choices.count)return;
+    NSUInteger i=(NSUInteger)sender.tag;
+    if([self.multipleSelection containsIndex:i])[self.multipleSelection removeIndex:i];else[self.multipleSelection addIndex:i];
+    [sender setTitle:[NSString stringWithFormat:@"%@  %@",[self.multipleSelection containsIndex:i]?@"✓":@"○",self.choices[i]] forState:UIControlStateNormal];
+}
+- (void)finishMultiple {
+    if(self.closing)return; self.closing=YES;
+    NSIndexSet *indices=[self.multipleSelection copy]; void (^action)(NSIndexSet *)=self.multipleAction;self.multipleAction=nil;
+    [self dismissViewControllerAnimated:YES completion:^{if(action)action(indices);}];
+}
++ (void)chooseMultipleFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices selected:(NSIndexSet *)selected action:(void (^)(NSIndexSet *))action {
+    HAIPadDetails *d=[self openFrom:view title:title];if(!d)return;
+    d.choices=[choices copy];d.multipleSelection=[selected mutableCopy] ?: [NSMutableIndexSet indexSet];d.multipleAction=action;d.notice.hidden=YES;
+    d.preferredContentSize=CGSizeMake(500,MIN(620,MAX(240,110+52*choices.count)));
+    UIButton *done=(UIButton *)[d.panel viewWithTag:101];
+    [done removeTarget:d action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [done addTarget:d action:@selector(finishMultiple) forControlEvents:UIControlEventTouchUpInside];
+    UIScrollView *list=[UIScrollView new];list.tag=105;
+    for(NSUInteger i=0;i<choices.count;i++){
+        UIButton *b=[d button:[NSString stringWithFormat:@"%@  %@",[selected containsIndex:i]?@"✓":@"○",choices[i]] action:@selector(toggleMultiple:)];b.tag=(NSInteger)i;[list addSubview:b];
+    }
+    [d.body addSubview:list];[d.view setNeedsLayout];
 }
 + (void)chooseFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices action:(void (^)(NSString *))action {
     HAIPadDetails *d=[self openFrom:view title:title]; if(!d)return;

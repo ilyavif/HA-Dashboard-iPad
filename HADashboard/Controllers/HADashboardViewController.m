@@ -209,6 +209,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     // Long press on collection view cells: open entity detail
     self.longPressGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
     self.longPressGesture.minimumPressDuration = 0.5;
+    self.longPressGesture.delegate = self;
     [self.collectionView addGestureRecognizer:self.longPressGesture];
 
     // Listen for entity updates
@@ -1624,6 +1625,10 @@ static inline NSString *HANormalizeState(id val) {
                                                   floorNamesByAreaId:conn.floorNamesByAreaId
                                                  entityRegistryNames:conn.entityRegistryNamesByEntityId];
 
+    // The full-screen vacuum page owns its map gestures; horizontal view paging
+    // and the edge drawer remain available outside the zone surface.
+    BOOL vacuumPage=isPanel && [self.dashboardConfig.sections.firstObject.customProperties[@"ipadTable"][@"vacuum_page"] boolValue];
+    self.collectionView.scrollEnabled=!vacuumPage;
     // For classic views, flatten all cards into a single section (section 0).
     // The parser produces one section per card, but masonry/panel need all items in one section.
     if (isMasonry) {
@@ -1639,6 +1644,7 @@ static inline NSString *HANormalizeState(id val) {
 }
 
 - (void)buildDefaultDashboardFromEntities:(NSDictionary<NSString *, HAEntity *> *)entities {
+    self.collectionView.scrollEnabled=YES;
     // Use flow layout for default dashboard
     [self applyLayoutForSectionsView:NO];
 
@@ -2153,11 +2159,12 @@ static inline NSString *HANormalizeState(id val) {
     if (next >= 0) [self selectDashboardViewAtIndex:(NSUInteger)next];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture && gestureRecognizer != self.drawerEdgePan) return YES;
+    if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture && gestureRecognizer != self.drawerEdgePan && gestureRecognizer != self.longPressGesture) return YES;
     if(self.drawerOverlay)return NO;
     for (UIView *view = touch.view; view && view != self.collectionView && view != self.view; view = view.superview) {
         // Buttons and chart tap zones can safely cancel their tap on a horizontal
         // pan; switches, sliders, text inputs and nested scrolling views cannot.
+        if (gestureRecognizer != self.drawerEdgePan && [view.accessibilityIdentifier isEqual:@"ipad-vacuum-zone-map"]) return NO;
         if ([view isKindOfClass:[UISwitch class]] || [view isKindOfClass:[UISlider class]] ||
             [view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UISegmentedControl class]] ||
             [view isKindOfClass:[UIScrollView class]]) return NO;

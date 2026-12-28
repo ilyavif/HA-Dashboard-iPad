@@ -24,11 +24,17 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
 }
 @implementation HAIPadTableConfig
 + (BOOL)supportsType:(NSString *)type {
-    return [type isEqualToString:@"custom:ipad-table"] || [type isEqualToString:@"custom:ipad-expenses"] || [type isEqualToString:@"custom:ipad-panel"];
+    return [type isEqualToString:@"custom:ipad-table"] || [type isEqualToString:@"custom:ipad-expenses"] || [type isEqualToString:@"custom:ipad-panel"] || [type isEqualToString:@"custom:ipad-vacuum"];
 }
 + (NSDictionary *)normalizeCard:(NSDictionary *)card {
     card = Dict(card);
     NSDictionary *appearance = Dict(card[@"appearance"]);
+    if ([card[@"type"] isEqual:@"custom:ipad-vacuum"]) {
+        NSMutableDictionary *v=[card mutableCopy];
+        v[@"vacuum_page"]=@YES;
+        v[@"appearance"]=appearance;
+        return [v copy];
+    }
     if ([card[@"type"] isEqual:@"custom:ipad-panel"]) {
         NSMutableArray *layout = [NSMutableArray array];
         for (id raw in Array(card[@"layout"])) {
@@ -40,7 +46,12 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
                 NSDictionary *item = Dict(entry);
                 if ([@[@"header", @"thermostat", @"graph", @"progress", @"doors", @"switches", @"action", @"light", @"state"] containsObject:Str(item[@"kind"]) ?: @""]) [items addObject:item];
             }
-            if (items.count) [layout addObject:@{@"height": @(MAX(44, MIN(320, Num(row[@"height"]) ? [row[@"height"] doubleValue] : 96))), @"items": items}];
+            if (items.count) {
+                // Width applies to the whole row, independently of the item weights.
+                NSNumber *width = Num(row[@"width_percent"]);
+                [layout addObject:@{@"height": @(MAX(44, MIN(320, Num(row[@"height"]) ? [row[@"height"] doubleValue] : 96))),
+                                    @"width_percent": @(width ? MAX(35, MIN(100, width.doubleValue)) : 100), @"items": items}];
+            }
         }
         return @{@"panel": @YES, @"layout": layout, @"appearance": appearance};
     }
@@ -149,7 +160,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
     for (NSDictionary *part in Array(spec[@"sum"])) [self collect:Dict(part) ids:ids];
 }
 + (void)collectPanel:(NSDictionary *)item ids:(NSMutableOrderedSet *)ids {
-    for (NSString *key in @[@"entity", @"actual_entity", @"indicator_entity", @"progress_entity", @"last_opened_entity", @"nightlight_entity"]) {
+    for (NSString *key in @[@"entity", @"actual_entity", @"indicator_entity", @"progress_entity", @"phase_entity", @"last_opened_entity", @"nightlight_entity"]) {
         NSString *eid = Str(item[key]);
         if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
     }
@@ -168,6 +179,26 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
         NSString *eid=Str(Dict(child)[@"entity"]);
         if (eid.length && [eid rangeOfString:@"."].location != NSNotFound) [ids addObject:eid];
     }
+}
+// Keep operation state separate from the phase, including when a phase is unavailable.
++ (BOOL)progressIsActive:(NSDictionary *)config operation:(HAEntity *)operation {
+    if (!operation.isAvailable) return NO;
+    NSArray *active = Array(config[@"active_states"]);
+    if (!active.count) return YES;
+    NSString *state = operation.state.lowercaseString ?: @"";
+    for (id value in active) if ([Str(value).lowercaseString isEqualToString:state]) return YES;
+    return NO;
+}
++ (NSString *)progressStatus:(NSDictionary *)config operation:(HAEntity *)operation phase:(HAEntity *)phase {
+    if (!operation.isAvailable) return @"—";
+    if ([self progressIsActive:config operation:operation] && phase.isAvailable && phase.state.length) {
+        NSString *state = phase.state;
+        NSDictionary *labels = Dict(config[@"phase_labels"]);
+        return Str(labels[state]) ?: Str(labels[state.lowercaseString]) ?: state;
+    }
+    NSString *state = operation.state ?: @"";
+    NSDictionary *labels = Dict(config[@"state_labels"]);
+    return Str(labels[state]) ?: Str(labels[state.lowercaseString]) ?: state;
 }
 + (NSNumber *)temperatureTargetForEntity:(HAEntity *)entity direction:(NSInteger)direction step:(NSNumber *)configuredStep {
     if (!entity.isAvailable || ![@[@"climate", @"water_heater"] containsObject:entity.domain ?: @""]) return nil;
@@ -196,6 +227,15 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
 }
 + (NSArray<NSString *> *)entityIds:(NSDictionary *)config {
     NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
+    if ([config[@"vacuum_page"] boolValue]) {
+        for (NSString *key in @[@"entity",@"map_entity",@"zone_entity",@"last_cleaning_entity",@"battery_entity",@"cleaning_time_entity",@"cleaned_area_entity",@"water_warning_entity"]) {
+            NSString *eid=Str(config[key]); if(eid.length) [ids addObject:eid];
+        }
+        for (NSDictionary *param in Array(config[@"parameters"])) {
+            NSString *eid=Str(Dict(param)[@"entity"]); if(eid.length) [ids addObject:eid];
+        }
+        return ids.array;
+    }
     if ([config[@"panel"] boolValue]) {
         for (NSDictionary *row in Array(config[@"layout"])) for (NSDictionary *item in Array(row[@"items"])) [self collectPanel:item ids:ids];
         return ids.array;
@@ -204,6 +244,54 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
         [self collect:Dict(cell[@"value"]) ids:ids]; [self collect:Dict(cell[@"secondary"]) ids:ids];
     }
     return ids.array;
+}
++ (BOOL)vacuumUsesExpandedMap:(NSDictionary *)config state:(NSString *)state {
+    NSArray *states=Array(config[@"expanded_states"]);
+    if (!states.count) states=@[@"cleaning",@"paused",@"returning"];
+    return [states containsObject:state ?: @""];
+}
++ (NSArray *)vacuumZonesForRects:(NSArray *)rects calibration:(NSArray *)points imageWidth:(double)width imageHeight:(double)height {
+    if (points.count<3 || !isfinite(width) || !isfinite(height) || width<=0 || height<=0 || !rects.count || rects.count>5) return nil;
+    double m[3][2],v[3][2];
+    for (NSInteger i=0;i<3;i++) {
+        NSDictionary *p=Dict(points[i]), *mp=Dict(p[@"map"]), *vp=Dict(p[@"vacuum"]);
+        for (NSInteger j=0;j<2;j++) {
+            NSString *k=j==0?@"x":@"y"; NSNumber *a=Num(mp[k]), *b=Num(vp[k]);
+            if(!a || !b) return nil; m[i][j]=a.doubleValue; v[i][j]=b.doubleValue;
+        }
+    }
+    double dx1=m[1][0]-m[0][0],dy1=m[1][1]-m[0][1],dx2=m[2][0]-m[0][0],dy2=m[2][1]-m[0][1];
+    double det=dx1*dy2-dx2*dy1; if(!isfinite(det)||fabs(det)<1e-8)return nil;
+    double a[2],b[2];
+    for(NSInteger j=0;j<2;j++){
+        a[j]=((v[1][j]-v[0][j])*dy2-(v[2][j]-v[0][j])*dy1)/det;
+        b[j]=(dx1*(v[2][j]-v[0][j])-dx2*(v[1][j]-v[0][j]))/det;
+        if(!isfinite(a[j])||!isfinite(b[j]))return nil;
+    }
+    // Zone service uses axis-aligned rectangles, never approximate a rotated polygon by its bounding box.
+    double eps=1e-6*MAX(MAX(fabs(a[0]),fabs(a[1])),MAX(fabs(b[0]),fabs(b[1])));
+    BOOL straight=fabs(a[1])<=eps && fabs(b[0])<=eps && fabs(a[0])>eps && fabs(b[1])>eps;
+    BOOL rotated=fabs(a[0])<=eps && fabs(b[1])<=eps && fabs(a[1])>eps && fabs(b[0])>eps;
+    if(!straight && !rotated)return nil;
+    NSMutableArray *out=[NSMutableArray array];
+    for(id raw in rects){
+        NSArray *r=Array(raw); if(r.count!=4)return nil;
+        for(id n in r) if(!Num(n)||[n doubleValue]<0||[n doubleValue]>1)return nil;
+        double x0=[r[0] doubleValue],y0=[r[1] doubleValue],x1=[r[2] doubleValue],y1=[r[3] doubleValue];
+        if(x1<=x0||y1<=y0)return nil;
+        double lo[2]={INFINITY,INFINITY},hi[2]={-INFINITY,-INFINITY};
+        for(NSInteger i=0;i<4;i++){
+            double x=(i&1?x1:x0)*width,y=(i&2?y1:y0)*height;
+            for(NSInteger j=0;j<2;j++){
+                double n=v[0][j]+a[j]*(x-m[0][0])+b[j]*(y-m[0][1]);
+                if(!isfinite(n)||fabs(n)>10000000)return nil;
+                lo[j]=MIN(lo[j],n);hi[j]=MAX(hi[j],n);
+            }
+        }
+        if(hi[0]-lo[0]<10||hi[1]-lo[1]<10)return nil;
+        [out addObject:@[@(llround(lo[0])),@(llround(lo[1])),@(llround(hi[0])),@(llround(hi[1]))]];
+    }
+    return out;
 }
 + (NSNumber *)numberForSpec:(NSDictionary *)spec entities:(NSDictionary<NSString *,HAEntity *> *)entities {
     NSArray *sum = Array(spec[@"sum"]);

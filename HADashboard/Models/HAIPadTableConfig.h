@@ -8,6 +8,11 @@
 + (NSNumber *)numberForSpec:(NSDictionary *)spec entities:(NSDictionary<NSString *, HAEntity *> *)entities;
 + (NSString *)textForSpec:(NSDictionary *)spec entities:(NSDictionary<NSString *, HAEntity *> *)entities decimals:(NSInteger)decimals;
 + (NSString *)unitForSpec:(NSDictionary *)spec entities:(NSDictionary<NSString *, HAEntity *> *)entities;
+// Returns vendor rectangles only for a valid axis-aligned affine calibration.
++ (NSArray *)vacuumZonesForRects:(NSArray *)rects calibration:(NSArray *)points imageWidth:(double)width imageHeight:(double)height;
++ (BOOL)vacuumUsesExpandedMap:(NSDictionary *)config state:(NSString *)state;
++ (BOOL)progressIsActive:(NSDictionary *)config operation:(HAEntity *)operation;
++ (NSString *)progressStatus:(NSDictionary *)config operation:(HAEntity *)operation phase:(HAEntity *)phase;
 + (NSNumber *)temperatureTargetForEntity:(HAEntity *)entity direction:(NSInteger)direction step:(NSNumber *)configuredStep;
 + (NSNumber *)lastOpeningInSegments:(NSArray *)segments;
 @end

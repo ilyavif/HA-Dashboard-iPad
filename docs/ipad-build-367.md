@@ -1,0 +1,13 @@
+# Build 367: Dreame and home layout
+
+- Existing Build 366 base (4c05ea3), unchanged test bundle ID, iOS 9 arm64 packaging.
+- The full HA dashboard is `ipad-build-367-dashboard.yaml` (includes Home, Cameras, Vacuum).
+- Home: dishwasher phase with configurable translation and larger percent, two doors plus gate in the narrower top row, staircase and kitchen controls retained. Per-row width_percent and item weight are YAML settings.
+- Vacuum is a native full-viewport panel. The existing left-edge drawer and swipes outside the zoning surface navigate between views.
+- While docked/idle: room, cleaning mode, suction, Maximum+, wetness, route settings; live map; last completed cleaning if the history sensor reports completed records. While cleaning, returning or paused: map expands, only start/resume, pause and dock controls are available.
+- Select options and number range/step come from live HA entities. Configuration changes have no confirmation; start/pause/dock use the existing confirmation sheet by default. Tapping the backdrop cancels.
+- Rooms use Matter `vacuum.clean_area`, `cleaning_area_id` from the vacuum entity registry's area_mapping (requires registry access); if unavailable, fill rooms in YAML. Selecting zero rooms never cleans the whole house; the explicit whole-home option is separate.
+- Zone editing is enabled only with a fresh map snapshot, valid calibration_points from the live map, and a Dreame vacuum target. Empty zone_entity resolves a unique Dreame vacuum on the map camera's HA device; otherwise enter it in YAML. A maximum of 5 normalized rectangles can be added, moved, resized or cleared. Zone coordinates are converted to units from the camera calibration and sent to dreame_vacuum.vacuum_clean_zone. Unavailable/stale/changed/invalid calibration or no zones blocks the command. No synthetic map, position, or values.
+- Map uses authenticated HA's local camera/image proxy with no redirects and no external connections. Polling defaults to 2s active and 15s parked; actual position refresh depends on Dreame. Map polling stops when the page is no longer visible.
+- The history sensor ID was inferred from Dreame's documented naming; check the actual HA entity ID. Zone target may require manual configuration. Optional battery, cleaning time, area and low-clean-water sensors can be set in YAML. The exact entity IDs and installed Dreame integration behavior must be verified on the user's HA.
+- Unit tests cover parser/dependency routing, expanded state, calibrated rectangle transforms, invalid shapes, dishwasher phase and row width; device verification is still needed.

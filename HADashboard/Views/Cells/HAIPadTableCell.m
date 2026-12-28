@@ -23,9 +23,11 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 }
 
 #import "HAIPadPanelView.inc"
+#import "HAIPadVacuumView.inc"
 
 @interface HAIPadTableCell ()
 @property (nonatomic, strong) HAIPadPanelView *panelView;
+@property (nonatomic, strong) HAIPadVacuumView *vacuumView;
 @property (nonatomic, copy) NSDictionary *table;
 @property (nonatomic, copy) NSDictionary *entities;
 @property (nonatomic, assign) BOOL needsRebuild;
@@ -34,6 +36,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 @implementation HAIPadTableCell
 + (CGFloat)preferredHeightForSection:(HADashboardConfigSection *)section width:(CGFloat)width {
     NSDictionary *t = section.customProperties[@"ipadTable"];
+    if ([t[@"vacuum_page"] boolValue]) return 320; // Panel layout fills the actual viewport.
     if ([t[@"panel"] boolValue]) return [HAIPadPanelView height:t];
     CGFloat h = 44 + ([t[@"title"] length] ? 28 : 0);
     for (NSDictionary *row in t[@"rows"]) h += RowHeight(row, t[@"appearance"]);
@@ -49,6 +52,7 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 }
 - (void)prepareForReuse {
     [super prepareForReuse];
+    [self.vacuumView setPageVisible:NO];self.vacuumView=nil;
     self.panelView = nil;
     self.table = nil;
     self.entities = nil;
@@ -97,6 +101,18 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
     if (!self.needsRebuild && CGSizeEqualToSize(size, self.previousSize)) return;
     self.previousSize = size;
     self.needsRebuild = NO;
+    if ([self.table[@"vacuum_page"] boolValue]) {
+        if (!self.vacuumView) {
+            for (UIView *v in self.contentView.subviews) [v removeFromSuperview];
+            self.panelView=nil;
+            self.vacuumView=[[HAIPadVacuumView alloc] initWithFrame:self.contentView.bounds];
+            [self.contentView addSubview:self.vacuumView];
+        }
+        self.vacuumView.frame=self.contentView.bounds;
+        [self.vacuumView update:self.table];
+        return;
+    }
+    if (self.vacuumView) {[self.vacuumView setPageVisible:NO];[self.vacuumView removeFromSuperview];self.vacuumView=nil;}
     if ([self.table[@"panel"] boolValue]) {
         if (!self.panelView) {
             for (UIView *v in self.contentView.subviews) [v removeFromSuperview];

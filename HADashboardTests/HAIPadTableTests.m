@@ -269,6 +269,55 @@
     XCTAssertEqual(cfg.items.count,1u);
     XCTAssertEqualObjects(cfg.items.firstObject.cardType,@"ipad-table");
 }
+- (void)testVacuumCardRoutingAndDependencies {
+    NSDictionary *card=@{@"type":@"custom:ipad-vacuum",@"entity":@"vacuum.matter",@"map_entity":@"camera.map",@"zone_entity":@"vacuum.dreame",@"last_cleaning_entity":@"sensor.last",@"parameters":@[@{@"entity":@"select.mode"},@{@"entity":@"number.water"},@{@"entity":@"switch.max"}],@"rooms":@[]};
+    NSDictionary *cfg=[HAIPadTableConfig normalizeCard:card];
+    XCTAssertTrue([cfg[@"vacuum_page"] boolValue]);
+    XCTAssertEqual([HAIPadTableConfig entityIds:cfg].count,7u);
+    HALovelaceView *view=[HALovelaceView new];view.rawCards=@[card];
+    HADashboardConfig *dashboard=[HALovelaceParser dashboardConfigFromView:view columns:3];
+    XCTAssertEqual(dashboard.items.count,1u);
+    XCTAssertEqualObjects(dashboard.items.firstObject.cardType,@"ipad-table");
+    XCTAssertTrue([HAIPadTableConfig vacuumUsesExpandedMap:cfg state:@"cleaning"]);
+    XCTAssertTrue([HAIPadTableConfig vacuumUsesExpandedMap:cfg state:@"returning"]);
+    XCTAssertTrue([HAIPadTableConfig vacuumUsesExpandedMap:cfg state:@"paused"]);
+    XCTAssertFalse([HAIPadTableConfig vacuumUsesExpandedMap:cfg state:@"docked"]);
+    XCTAssertFalse([HAIPadTableConfig vacuumUsesExpandedMap:cfg state:@"unavailable"]);
+}
+- (void)testVacuumZoneCalibration {
+    NSArray *points=@[
+        @{@"map":@{@"x":@0,@"y":@0},@"vacuum":@{@"x":@1000,@"y":@2000}},
+        @{@"map":@{@"x":@100,@"y":@0},@"vacuum":@{@"x":@2000,@"y":@2000}},
+        @{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@1000,@"y":@1000}}];
+    NSArray *zones=[HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:points imageWidth:100 imageHeight:100];
+    XCTAssertEqualObjects(zones,(@[@[@1100,@1400,@1500,@1800]]));
+    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.5,@0.2,@0.1,@0.6]] calibration:points imageWidth:100 imageHeight:100]);
+    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@1.5,@0.6]] calibration:points imageWidth:100 imageHeight:100]);
+    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:@[] imageWidth:100 imageHeight:100]);
+    NSArray *rotated=@[points[0],@{@"map":@{@"x":@100,@"y":@0},@"vacuum":@{@"x":@1000,@"y":@3000}},@{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@2000,@"y":@2000}}];
+    XCTAssertEqualObjects([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:rotated imageWidth:100 imageHeight:100],(@[@[@1200,@2100,@1600,@2500]]));
+    NSArray *skewed=@[points[0],points[1],@{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@1100,@"y":@1000}}];
+    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:skewed imageWidth:100 imageHeight:100]);
+}
+- (void)testDishwasherPhaseAndAdjustableRowWidth {
+    NSDictionary *item=@{@"kind":@"progress",@"entity":@"sensor.operation",@"phase_entity":@"sensor.phase",@"progress_entity":@"sensor.progress",@"active_states":@[@"run",@"running"],@"state_labels":@{@"ready":@"Готова",@"run":@"Работает"},@"phase_labels":@{@"cleaning":@"Мойка"},@"value_font_size":@36};
+    NSDictionary *card=@{@"type":@"custom:ipad-panel",@"layout":@[@{@"height":@100,@"width_percent":@80,@"items":@[item]},@{@"items":@[item]}]};
+    NSDictionary *config=[HAIPadTableConfig normalizeCard:card];
+    XCTAssertEqualObjects(config[@"layout"][0][@"width_percent"],@80);
+    XCTAssertEqualObjects(config[@"layout"][1][@"width_percent"],@100);
+    XCTAssertEqualObjects([HAIPadTableConfig entityIds:config],(@[@"sensor.operation",@"sensor.progress",@"sensor.phase"]));
+    HAEntity *operation=[self entity:@"sensor.operation" state:@"run" unit:@""];
+    HAEntity *phase=[self entity:@"sensor.phase" state:@"cleaning" unit:@""];
+    XCTAssertTrue([HAIPadTableConfig progressIsActive:item operation:operation]);
+    XCTAssertEqualObjects([HAIPadTableConfig progressStatus:item operation:operation phase:phase],@"Мойка");
+    phase.state=@"unavailable";
+    XCTAssertEqualObjects([HAIPadTableConfig progressStatus:item operation:operation phase:phase],@"Работает");
+    phase.state=@"cleaning"; operation.state=@"ready";
+    XCTAssertFalse([HAIPadTableConfig progressIsActive:item operation:operation]);
+    XCTAssertEqualObjects([HAIPadTableConfig progressStatus:item operation:operation phase:phase],@"Готова");
+    operation.state=@"unavailable";
+    XCTAssertEqualObjects([HAIPadTableConfig progressStatus:item operation:operation phase:phase],@"—");
+}
 - (void)testPanelThermostatLimitsAndMissingTargets {
     HAEntity *e = [[HAEntity alloc] initWithDictionary:@{@"entity_id": @"climate.room", @"state": @"heat", @"attributes": @{@"temperature": @24, @"min_temp": @10, @"max_temp": @24, @"target_temp_step": @0.5, @"supported_features": @1}}];
     XCTAssertEqualObjects([HAIPadTableConfig temperatureTargetForEntity:e direction:1 step:@2], @24);

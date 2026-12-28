@@ -328,7 +328,8 @@ static NSString *PGateService(HAEntity *e) {
     for (NSDictionary *row in PArray(self.config[@"layout"])) {
         CGFloat h=[row[@"height"] doubleValue]; NSArray *items=PArray(row[@"items"]); CGFloat total=0;
         for (NSDictionary *item in items) total += PSize(item,@"weight",1,.25,8);
-        CGFloat usable=width-MAX(0,(NSInteger)items.count-1)*gap, x=pad;
+        CGFloat rowWidth=width*PSize(row,@"width_percent",100,35,100)/100;
+        CGFloat usable=rowWidth-MAX(0,(NSInteger)items.count-1)*gap, x=pad;
         if (usable<=0 || total<=0) continue;
         for (NSDictionary *item in items) {
             CGFloat w=usable*PSize(item,@"weight",1,.25,8)/total;
@@ -393,15 +394,25 @@ static NSString *PGateService(HAEntity *e) {
     } else if ([kind isEqual:@"graph"]) {
         [self graph:d in:v];
     } else if ([kind isEqual:@"progress"]) {
-        PIcon(v,PString(d[@"icon"]) ?: @"mdi:dishwasher",CGRectMake(3,3,28,30),PColor(d,@"icon_color",fg),25);
-        PLabel(v,title,CGRectMake(34,2,MAX(0,w-38),24),fs,fg,NSTextAlignmentLeft);
-        PLabel(v,PState(e,d),CGRectMake(4,27,w*.65,24),fs,muted,NSTextAlignmentLeft);
+        CGFloat pad=5, top=MIN(29,h*.42), trackHeight=PSize(d,@"progress_bar_height",7,4,12);
+        CGFloat trackY=MAX(top,h-trackHeight-5), bodyHeight=MAX(0,trackY-top-3);
+        CGFloat valueFraction=PSize(d,@"value_width_percent",43,30,65)/100;
+        CGFloat valueWidth=MAX(0,(w-2*pad)*valueFraction), labelWidth=MAX(0,w-2*pad-valueWidth-4);
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:dishwasher",CGRectMake(3,3,28,MAX(0,top-3)),PColor(d,@"icon_color",fg),25);
+        PLabel(v,title,CGRectMake(34,2,MAX(0,w-38),MAX(0,top-3)),fs,fg,NSTextAlignmentLeft);
+        HAEntity *phase=[self entity:d[@"phase_entity"]];
+        NSString *status=[HAIPadTableConfig progressStatus:d operation:e phase:phase];
+        UILabel *statusLabel=PLabel(v,status,CGRectMake(pad,top,labelWidth,bodyHeight),PSize(d,@"phase_font_size",fs,10,26),muted,NSTextAlignmentLeft);
+        statusLabel.numberOfLines=bodyHeight>=34?2:1;
+        if(statusLabel.numberOfLines>1) statusLabel.adjustsFontSizeToFitWidth=NO;
         HAEntity *progress=[self entity:d[@"progress_entity"]]; NSNumber *n=progress.isAvailable?PNumber(progress.state):nil;
         if (n && (n.doubleValue<0 || n.doubleValue>100)) n=nil;
-        NSArray *active=PArray(d[@"active_states"]); BOOL show=(!active.count || [active containsObject:e.state ?: @""] || [active containsObject:e.state.lowercaseString ?: @""]);
-        PLabel(v,show?PFormat(n,0,@"%"):@"—",CGRectMake(w*.65,27,w*.35-4,24),vs,PColor(d,@"progress_color",PGreen()),NSTextAlignmentRight);
-        UIView *track=[[UIView alloc] initWithFrame:CGRectMake(5,h-13,MAX(0,w-10),7)]; track.layer.cornerRadius=3.5; track.clipsToBounds=YES; track.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.12]; [v addSubview:track];
-        if (show && n) { UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(0,0,track.bounds.size.width*n.doubleValue/100,7)]; bar.backgroundColor=PColor(d,@"progress_color",PGreen()); [track addSubview:bar]; }
+        BOOL show=[HAIPadTableConfig progressIsActive:d operation:e];
+        // Reserve actual vertical room for the enlarged font, not just a larger font property.
+        CGFloat valueSize=MIN(vs,MAX(10,bodyHeight/1.2));
+        PLabel(v,show?PFormat(n,0,@"%"):@"—",CGRectMake(w-pad-valueWidth,top,valueWidth,bodyHeight),valueSize,PColor(d,@"progress_color",PGreen()),NSTextAlignmentRight);
+        UIView *track=[[UIView alloc] initWithFrame:CGRectMake(pad,trackY,MAX(0,w-2*pad),trackHeight)]; track.layer.cornerRadius=trackHeight/2; track.clipsToBounds=YES; track.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.12]; [v addSubview:track];
+        if (show && n) { UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(0,0,track.bounds.size.width*n.doubleValue/100,trackHeight)]; bar.backgroundColor=PColor(d,@"progress_color",PGreen()); [track addSubview:bar]; }
     } else if ([kind isEqual:@"doors"]) {
         NSArray *items=PArray(d[@"items"]); CGFloat rh=h/MAX(1,MIN(8,items.count)); NSUInteger i=0;
         for (id raw in items) { if(i>=8)break; [self door:PDict(raw) parent:d in:v y:i*rh height:rh]; i++; }
