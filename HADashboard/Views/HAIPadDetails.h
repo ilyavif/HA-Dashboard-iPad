@@ -10,4 +10,5 @@
 + (void)confirmFrom:(UIView *)view title:(NSString *)title message:(NSString *)message button:(NSString *)button appearance:(NSDictionary *)appearance action:(void (^)(void))action;
 + (void)chooseMultipleFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices selected:(NSIndexSet *)selected action:(void (^)(NSIndexSet *))action;
 + (void)chooseFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices action:(void (^)(NSString *))action;
++ (void)chooseFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices icons:(NSArray *)icons selected:(NSUInteger)selected appearance:(NSDictionary *)appearance action:(void (^)(NSString *))action;
 @end

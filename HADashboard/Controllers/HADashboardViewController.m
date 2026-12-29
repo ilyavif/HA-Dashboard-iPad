@@ -164,6 +164,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     // swipes continue to page through dashboard views.
     self.drawerEdgePan = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(handleDrawerEdge:)];
     self.drawerEdgePan.edges = UIRectEdgeLeft;
+    self.drawerEdgePan.maximumNumberOfTouches=1;
     self.drawerEdgePan.delegate = self;
     [self.view addGestureRecognizer:self.drawerEdgePan];
 
@@ -2048,8 +2049,15 @@ static inline NSString *HANormalizeState(id val) {
     self.drawerTitle=[UILabel new];self.drawerTitle.text=[self drawerText:@"title" fallback:self.lovelaceDashboard.title ?: @"Home"];self.drawerTitle.textColor=[self drawerColor:@"text_color" fallback:[UIColor whiteColor]];self.drawerTitle.font=[UIFont boldSystemFontOfSize:[self drawerNumber:@"title_font_size" fallback:24 min:16 max:34]];self.drawerTitle.adjustsFontSizeToFitWidth=YES;self.drawerTitle.minimumScaleFactor=.65;[self.drawerPanel addSubview:self.drawerTitle];
     self.drawerScroll=[UIScrollView new];self.drawerScroll.alwaysBounceVertical=NO;[self.drawerPanel addSubview:self.drawerScroll];
     NSMutableArray *rows=[NSMutableArray array];
-    for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++){
+    NSArray *order=[[self drawerConfig][@"view_order"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"view_order"]:@[];
+    NSArray *hidden=[[self drawerConfig][@"hidden_views"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"hidden_views"]:@[];
+    NSMutableOrderedSet *indices=[NSMutableOrderedSet orderedSet];
+    for(id path in order)for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++)if([self.lovelaceDashboard.views[i].path isEqual:path])[indices addObject:@(i)];
+    for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++)[indices addObject:@(i)];
+    for(NSNumber *index in indices){
+        NSUInteger i=index.unsignedIntegerValue;
         HALovelaceView *v=self.lovelaceDashboard.views[i];
+        if([hidden containsObject:v.path ?: @""] || [hidden containsObject:v.title ?: @""])continue;
         UIButton *row=[self drawerButton:v.title ?: @"—" icon:[v.icon isKindOfClass:[NSString class]]?v.icon:@"mdi:view-dashboard" selected:i==self.selectedViewIndex action:@selector(drawerViewSelected:)];
         row.tag=(NSInteger)i;[self.drawerScroll addSubview:row];[rows addObject:row];
     }
@@ -2156,7 +2164,12 @@ static inline NSString *HANormalizeState(id val) {
     CGPoint delta = [gesture translationInView:self.collectionView];
     if (fabs(delta.x) < 60 || fabs(delta.x) < fabs(delta.y) * 1.5) return;
     NSInteger next = (NSInteger)self.selectedViewIndex + (delta.x < 0 ? 1 : -1);
-    if (next >= 0) [self selectDashboardViewAtIndex:(NSUInteger)next];
+    NSArray *hidden=[[self drawerConfig][@"hidden_views"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"hidden_views"]:@[];
+    while(next>=0 && next<(NSInteger)self.lovelaceDashboard.views.count){
+        HALovelaceView *v=self.lovelaceDashboard.views[(NSUInteger)next];
+        if(![hidden containsObject:v.path ?: @""] && ![hidden containsObject:v.title ?: @""]){[self selectDashboardViewAtIndex:(NSUInteger)next];break;}
+        next+=(delta.x<0?1:-1);
+    }
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture && gestureRecognizer != self.drawerEdgePan && gestureRecognizer != self.longPressGesture) return YES;
@@ -2165,6 +2178,7 @@ static inline NSString *HANormalizeState(id val) {
         // Buttons and chart tap zones can safely cancel their tap on a horizontal
         // pan; switches, sliders, text inputs and nested scrolling views cannot.
         if (gestureRecognizer != self.drawerEdgePan && [view.accessibilityIdentifier isEqual:@"ipad-vacuum-zone-map"]) return NO;
+        if (gestureRecognizer == self.drawerEdgePan && [view.accessibilityIdentifier isEqual:@"ipad-vacuum-map-scroll"]) return YES;
         if ([view isKindOfClass:[UISwitch class]] || [view isKindOfClass:[UISlider class]] ||
             [view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UISegmentedControl class]] ||
             [view isKindOfClass:[UIScrollView class]]) return NO;

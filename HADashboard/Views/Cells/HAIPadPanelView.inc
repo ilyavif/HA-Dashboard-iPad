@@ -88,6 +88,12 @@ static HAPanelSwitch *PSwitch(UIView *v, CGRect r, BOOL on, BOOL enabled, void (
     s.on = on; s.enabled = enabled; s.handler = handler;
     [s addTarget:s action:@selector(changed) forControlEvents:UIControlEventValueChanged]; [v addSubview:s]; return s;
 }
+static UIFontWeight PWeight(NSDictionary *d, NSString *key, UIFontWeight fallback) {
+    NSString *w=PString(d[key]);if([w isEqual:@"regular"])return UIFontWeightRegular;if([w isEqual:@"medium"])return UIFontWeightMedium;if([w isEqual:@"semibold"])return UIFontWeightSemibold;if([w isEqual:@"bold"])return UIFontWeightBold;return fallback;
+}
+static UILabel *PStyledLabel(UIView *v, NSString *text, CGRect r, CGFloat size, UIColor *color, NSTextAlignment align, NSDictionary *d, NSString *weightKey) {
+    UILabel *label=PLabel(v,text,r,size,color,align);label.font=[UIFont systemFontOfSize:size weight:PWeight(d,weightKey,UIFontWeightSemibold)];return label;
+}
 static BOOL PFlag(NSDictionary *d, NSString *key, BOOL fallback) {
     NSNumber *n=PNumber(d[key]); return n ? n.boolValue : fallback;
 }
@@ -361,7 +367,7 @@ static NSString *PGateService(HAEntity *e) {
         BOOL hasHistory=specs.count>0 && PFlag(history,@"show_summary",YES);
         CGFloat left=hasHistory?w*PSize(history,@"left_fraction",.5,.4,.65):w;
         NSNumber *target=e.isAvailable ? PNumber(e.attributes[@"temperature"]) : nil; CGFloat by=MAX(47,h-PSize(d,@"button_height",48,32,90)), bh=MAX(0,h-by-2), bw=MIN(w*.29,PSize(d,@"button_width",58,32,100));
-        PIcon(v,PString(d[@"icon"]) ?: @"mdi:thermometer",CGRectMake(3,3,28,30),PColor(d,@"icon_color",PAmber()),23);
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:thermometer",CGRectMake(3,3,28,30),PColor(d,@"icon_color",PAmber()),PSize(d,@"icon_size",23,12,42));
         PLabel(v,title,CGRectMake(34,2,MAX(0,left-37),24),fs,fg,NSTextAlignmentLeft);
         PLabel(v,[NSString stringWithFormat:@"%@ %@",PString(d[@"actual_label"]) ?: @"Факт",PFormat(actual,(NSInteger)PSize(d,@"decimals",1,0,3),unit)],CGRectMake(34,25,MAX(0,left-37),22),fs,muted,NSTextAlignmentLeft);
         if(hasHistory){
@@ -394,12 +400,13 @@ static NSString *PGateService(HAEntity *e) {
     } else if ([kind isEqual:@"graph"]) {
         [self graph:d in:v];
     } else if ([kind isEqual:@"progress"]) {
-        CGFloat pad=5, top=MIN(29,h*.42), trackHeight=PSize(d,@"progress_bar_height",7,4,12);
+        CGFloat pad=PSize(d,@"padding",5,0,16), top=MIN(PSize(d,@"title_height",29,18,42),h*.42), trackHeight=PSize(d,@"progress_bar_height",7,4,12);
         CGFloat trackY=MAX(top,h-trackHeight-5), bodyHeight=MAX(0,trackY-top-3);
         CGFloat valueFraction=PSize(d,@"value_width_percent",43,30,65)/100;
         CGFloat valueWidth=MAX(0,(w-2*pad)*valueFraction), labelWidth=MAX(0,w-2*pad-valueWidth-4);
-        PIcon(v,PString(d[@"icon"]) ?: @"mdi:dishwasher",CGRectMake(3,3,28,MAX(0,top-3)),PColor(d,@"icon_color",fg),25);
-        PLabel(v,title,CGRectMake(34,2,MAX(0,w-38),MAX(0,top-3)),fs,fg,NSTextAlignmentLeft);
+        CGFloat iconSize=PSize(d,@"icon_size",25,12,42),titleX=pad+iconSize+6;
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:dishwasher",CGRectMake(pad,3,iconSize,MAX(0,top-3)),PColor(d,@"icon_color",fg),iconSize);
+        PStyledLabel(v,title,CGRectMake(titleX,2,MAX(0,w-titleX-pad),MAX(0,top-3)),fs,fg,NSTextAlignmentLeft,d,@"font_weight");
         HAEntity *phase=[self entity:d[@"phase_entity"]];
         NSString *status=[HAIPadTableConfig progressStatus:d operation:e phase:phase];
         UILabel *statusLabel=PLabel(v,status,CGRectMake(pad,top,labelWidth,bodyHeight),PSize(d,@"phase_font_size",fs,10,26),muted,NSTextAlignmentLeft);
@@ -410,27 +417,31 @@ static NSString *PGateService(HAEntity *e) {
         BOOL show=[HAIPadTableConfig progressIsActive:d operation:e];
         // Reserve actual vertical room for the enlarged font, not just a larger font property.
         CGFloat valueSize=MIN(vs,MAX(10,bodyHeight/1.2));
-        PLabel(v,show?PFormat(n,0,@"%"):@"—",CGRectMake(w-pad-valueWidth,top,valueWidth,bodyHeight),valueSize,PColor(d,@"progress_color",PGreen()),NSTextAlignmentRight);
-        UIView *track=[[UIView alloc] initWithFrame:CGRectMake(pad,trackY,MAX(0,w-2*pad),trackHeight)]; track.layer.cornerRadius=trackHeight/2; track.clipsToBounds=YES; track.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.12]; [v addSubview:track];
+        PStyledLabel(v,show?PFormat(n,0,@"%"):@"—",CGRectMake(w-pad-valueWidth,top,valueWidth,bodyHeight),valueSize,PColor(d,@"value_color",PColor(d,@"progress_color",PGreen())),NSTextAlignmentRight,d,@"value_font_weight");
+        UIView *track=[[UIView alloc] initWithFrame:CGRectMake(pad,trackY,MAX(0,w-2*pad),trackHeight)]; track.layer.cornerRadius=trackHeight/2; track.clipsToBounds=YES; track.backgroundColor=PColor(d,@"progress_track_color",[[UIColor whiteColor] colorWithAlphaComponent:.12]); [v addSubview:track];
         if (show && n) { UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(0,0,track.bounds.size.width*n.doubleValue/100,trackHeight)]; bar.backgroundColor=PColor(d,@"progress_color",PGreen()); [track addSubview:bar]; }
     } else if ([kind isEqual:@"doors"]) {
         NSArray *items=PArray(d[@"items"]); CGFloat rh=h/MAX(1,MIN(8,items.count)); NSUInteger i=0;
         for (id raw in items) { if(i>=8)break; [self door:PDict(raw) parent:d in:v y:i*rh height:rh]; i++; }
     } else if ([kind isEqual:@"switches"]) {
-        PLabel(v,title,CGRectMake(4,0,w-8,20),fs,fg,NSTextAlignmentLeft); NSArray *items=PArray(d[@"items"]); CGFloat rh=MAX(0,(h-20)/MAX(1,MIN(8,items.count))); NSUInteger i=0;
+        CGFloat pad=PSize(d,@"padding",4,0,16),head=PSize(d,@"title_height",20,15,40),space=PSize(d,@"item_gap",0,0,16);
+        PStyledLabel(v,title,CGRectMake(pad,0,MAX(0,w-2*pad),head),fs,fg,NSTextAlignmentLeft,d,@"font_weight");NSArray *items=PArray(d[@"items"]);CGFloat count=MAX(1,MIN(8,items.count)),rh=MAX(0,(h-head-pad-space*(count-1))/count);NSUInteger i=0;
         for(id raw in items) {
-            if(i>=8)break; NSDictionary *item=PDict(raw); NSString *sid=PString(item[@"entity"]); HAEntity *s=[self entity:sid]; HAEntity *live=PLive(sid); CGFloat yy=20+i*rh;
-            PLabel(v,PString(item[@"title"]) ?: @"",CGRectMake(4,yy,MAX(0,w-52),rh),PSize(item,@"font_size",12,9,24),fg,NSTextAlignmentLeft);
-            PSwitch(v,CGRectMake(MAX(0,w-49),yy,49,rh),s.isOn,live && PSwitchDomain(live),^(BOOL on){
+            if(i>=8)break; NSDictionary *item=PDict(raw); NSString *sid=PString(item[@"entity"]); HAEntity *s=[self entity:sid]; HAEntity *live=PLive(sid); CGFloat yy=head+i*(rh+space),scale=PSize(item,@"switch_scale",PSize(d,@"switch_scale",.78,.5,1.3),.5,1.3),swWidth=MAX(40,52*scale+pad);
+            PStyledLabel(v,PString(item[@"title"]) ?: @"",CGRectMake(pad,yy,MAX(0,w-pad-swWidth),rh),PSize(item,@"font_size",12,9,30),PColor(item,@"text_color",fg),NSTextAlignmentLeft,item,@"font_weight");
+            HAPanelSwitch *control=PSwitch(v,CGRectMake(MAX(0,w-swWidth),yy,swWidth,rh),s.isOn,live && PSwitchDomain(live),^(BOOL on){
                 HAEntity *current=PLive(sid);if(!current || !PSwitchDomain(current))return;
                 NSString *name=PString(item[@"title"]) ?: @"Устройство";
                 [HAIPadDetails confirmFrom:weakV title:name message:on?@"Включить?":@"Выключить?" button:on?@"Включить":@"Выключить" appearance:PDict(weakSelf.config[@"appearance"]) action:^{HAEntity *now=PLive(sid);if(now && PSwitchDomain(now) && now.isOn!=on)PService(sid,on?@"turn_on":@"turn_off",nil);}];
                 weakSelf.dirty=YES; [weakSelf setNeedsLayout];
-            }); i++;
+            });PScaleSwitch(control,scale);control.onTintColor=PColor(item,@"on_color",PColor(d,@"on_color",control.onTintColor));i++;
         }
     } else if ([kind isEqual:@"action"]) {
-        PIcon(v,PString(d[@"icon"]) ?: @"mdi:gate",CGRectMake(0,MAX(0,h*.12),w,h*.43),PColor(d,@"icon_color",fg),PSize(d,@"icon_size",32,18,48));
-        PLabel(v,title,CGRectMake(2,h*.57,w-4,h*.3),fs,fg,NSTextAlignmentCenter);
+        CGFloat inset=PSize(d,@"padding",2,0,20);
+        BOOL enabled=PGateService(PLive(eid))!=nil;
+        UIColor *actionColor=enabled?fg:PColor(d,@"disabled_text_color",fg);
+        PIcon(v,PString(d[@"icon"]) ?: @"mdi:gate",CGRectMake(inset,MAX(0,h*.12),MAX(0,w-2*inset),h*.43),PColor(d,@"icon_color",actionColor),PSize(d,@"icon_size",32,12,56));
+        PStyledLabel(v,title,CGRectMake(inset,h*.57,MAX(0,w-2*inset),h*.3),fs,actionColor,NSTextAlignmentCenter,d,@"font_weight");
         HAPanelButton *b=PButton(v,@"",v.bounds,fg,PGateService(PLive(eid))!=nil,^{ [weakSelf confirmAction:d view:weakV]; });
         b.backgroundColor=[UIColor clearColor]; b.accessibilityLabel=title;
     } else if ([kind isEqual:@"light"]) {
@@ -441,7 +452,7 @@ static NSString *PGateService(HAEntity *e) {
         CGFloat switchWidth=mainSwitch?MAX(48,52*scale+8):0;
         CGFloat contentWidth=MAX(0,w-switchWidth);
         if(combined || mainSwitch){
-            PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(4,4,36,top-8),e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):muted,26);
+            PIcon(v,PString(d[@"icon"]) ?: @"mdi:lightbulb",CGRectMake(4,4,36,top-8),e.isAvailable && e.isOn?PColor(d,@"on_color",PAmber()):PColor(d,@"off_color",muted),PSize(d,@"icon_size",26,12,42));
             PLabel(v,title,CGRectMake(44,4,MAX(0,contentWidth-48),top*.48),fs,fg,NSTextAlignmentLeft);
             PLabel(v,e.isAvailable?(e.isOn?(PNumber(e.attributes[@"brightness"])?[NSString stringWithFormat:@"%ld%%",(long)e.brightnessPercent]:@"Включён"):@"Выключен"):@"—",CGRectMake(44,top*.49,MAX(0,contentWidth-48),top*.45),vs*.62,muted,NSTextAlignmentLeft);
         } else {
@@ -506,7 +517,8 @@ static NSString *PGateService(HAEntity *e) {
     NSString *eid=PString(d[@"entity"]); HAEntity *e=[self entity:eid]; CGFloat w=v.bounds.size.width;
     BOOL valid=e.isAvailable && ([@[@"on",@"off"] containsObject:e.state ?: @""]); BOOL open=valid && e.isOn;
     UIColor *c=valid?(open?PColor(d,@"open_color",PAmber()):PColor(d,@"closed_color",PGreen())):[UIColor grayColor];
-    UILabel *icon=PIcon(v,open?(PString(d[@"open_icon"]) ?: @"mdi:door-open"):(PString(d[@"closed_icon"]) ?: @"mdi:door-closed"),CGRectMake(3,y+1,36,h-2),c,PSize(d,@"icon_size",26,12,42));
+    CGFloat iconSize=PSize(d,@"icon_size",26,12,42),pad=PSize(d,@"padding",3,0,14),left=pad+iconSize+9;
+    UILabel *icon=PIcon(v,open?(PString(d[@"open_icon"]) ?: @"mdi:door-open"):(PString(d[@"closed_icon"]) ?: @"mdi:door-closed"),CGRectMake(pad,y+1,iconSize+4,h-2),PColor(d,@"icon_color",c),iconSize);
     NSString *old=eid.length?self.doorStates[eid]:nil;
     if(valid && eid.length) {
         if(old && ![old isEqual:e.state] && (![d[@"animate"] isKindOfClass:[NSNumber class]] || [d[@"animate"] boolValue])) {
@@ -524,9 +536,9 @@ static NSString *PGateService(HAEntity *e) {
     if(opened && [calendar isDate:opened inSameDayAsDate:[NSDate date]])f.dateFormat=PString(d[@"today_date_format"]) ?: @"HH:mm";
     NSString *time=opened?[f stringFromDate:opened]:@"—";
     CGFloat fs=PSize(d,@"font_size",17,9,28);
-    PLabel(v,PString(d[@"title"]) ?: @"Дверь",CGRectMake(40,y,MAX(0,w-43),h*.45),fs,[HATheme primaryTextColor],NSTextAlignmentLeft);
+    PStyledLabel(v,PString(d[@"title"]) ?: @"Дверь",CGRectMake(left,y,MAX(0,w-left-pad),h*.45),fs,PColor(d,@"text_color",PColor(parent,@"text_color",[HATheme primaryTextColor])),NSTextAlignmentLeft,d,@"font_weight");
     NSString *state=valid?(open?@"Открыта":@"Закрыта"):@"—";
-    PLabel(v,[NSString stringWithFormat:@"%@ · %@",state,time],CGRectMake(40,y+h*.45,MAX(0,w-43),h*.53),PSize(d,@"detail_font_size",15,8,28),c,NSTextAlignmentLeft);
+    PLabel(v,[NSString stringWithFormat:@"%@ · %@",state,time],CGRectMake(left,y+h*.45,MAX(0,w-left-pad),h*.53),PSize(d,@"detail_font_size",15,8,28),PColor(d,@"detail_color",c),NSTextAlignmentLeft);
 }
 - (void)requestDoor:(NSString *)eid hours:(NSInteger)hours {
     NSString *key=[@"door:" stringByAppendingString:eid]; NSDate *requested=self.requested[key]; if(!PLive(eid)||(requested && -requested.timeIntervalSinceNow<1800))return;

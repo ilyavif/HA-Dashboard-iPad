@@ -231,7 +231,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
         for (NSString *key in @[@"entity",@"map_entity",@"zone_entity",@"last_cleaning_entity",@"battery_entity",@"cleaning_time_entity",@"cleaned_area_entity",@"water_warning_entity"]) {
             NSString *eid=Str(config[key]); if(eid.length) [ids addObject:eid];
         }
-        for (NSDictionary *param in Array(config[@"parameters"])) {
+        for (id param in [Array(config[@"parameters"]) arrayByAddingObjectsFromArray:Array(config[@"indicators"])]) {
             NSString *eid=Str(Dict(param)[@"entity"]); if(eid.length) [ids addObject:eid];
         }
         return ids.array;
@@ -249,6 +249,48 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
     NSArray *states=Array(config[@"expanded_states"]);
     if (!states.count) states=@[@"cleaning",@"paused",@"returning"];
     return [states containsObject:state ?: @""];
+}
+// Rectangle in normalized image coordinates. Find the actual room from robot
+// position, preferring active segments if bounding boxes overlap. A lone active
+// segment is sufficient when position is missing. Never infer from image colors.
++ (NSArray *)vacuumFocusRectForMap:(NSDictionary *)attributes calibration:(NSArray *)points imageWidth:(double)width imageHeight:(double)height {
+    if(points.count<3 || !isfinite(width) || !isfinite(height) || width<=0 || height<=0)return nil;
+    double v[3][2],m[3][2];
+    for(NSInteger i=0;i<3;i++){
+        NSDictionary *p=Dict(points[i]),*vp=Dict(p[@"vacuum"]),*mp=Dict(p[@"map"]);
+        for(NSInteger j=0;j<2;j++){NSString *k=j?@"y":@"x"; NSNumber *a=Num(vp[k]),*b=Num(mp[k]);if(!a||!b)return nil;v[i][j]=a.doubleValue;m[i][j]=b.doubleValue;}
+    }
+    double dx1=v[1][0]-v[0][0],dy1=v[1][1]-v[0][1],dx2=v[2][0]-v[0][0],dy2=v[2][1]-v[0][1],det=dx1*dy2-dx2*dy1;
+    if(!isfinite(det)||fabs(det)<1e-8)return nil;
+    NSDictionary *pos=Dict(attributes[@"vacuum_position"]);
+    if(!pos.count)pos=Dict(attributes[@"robot_position"]);
+    NSNumber *px=Num(pos[@"x"]),*py=Num(pos[@"y"]);
+    NSArray *active=Array(attributes[@"active_segments"]);
+    NSMutableSet *activeIDs=[NSMutableSet set];
+    for(id n in active)if([n isKindOfClass:[NSNumber class]]||[n isKindOfClass:[NSString class]])[activeIDs addObject:[n description]];
+    NSDictionary *rooms=Dict(attributes[@"rooms"]); NSDictionary *best=nil; double bestScore=INFINITY;
+    for(id key in rooms){
+        NSDictionary *room=Dict(rooms[key]);
+        NSNumber *x0=Num(room[@"x0"]),*x1=Num(room[@"x1"]),*y0=Num(room[@"y0"]),*y1=Num(room[@"y1"]);
+        if(!x0||!x1||!y0||!y1)continue;
+        double l=MIN(x0.doubleValue,x1.doubleValue),r=MAX(x0.doubleValue,x1.doubleValue),t=MIN(y0.doubleValue,y1.doubleValue),b=MAX(y0.doubleValue,y1.doubleValue);
+        BOOL selected=[activeIDs containsObject:[key description]];
+        BOOL contains=px&&py&&px.doubleValue>=l&&px.doubleValue<=r&&py.doubleValue>=t&&py.doubleValue<=b;
+        if(!contains && !(selected&&activeIDs.count==1))continue;
+        double area=(r-l)*(b-t);if(!isfinite(area)||area<=0)continue;
+        double score=(contains?0:1e15)+(selected?0:1e12)+area;
+        if(score<bestScore){bestScore=score;best=room;}
+    }
+    if(!best)return nil;
+    double lo[2]={INFINITY,INFINITY},hi[2]={-INFINITY,-INFINITY};
+    for(NSInteger i=0;i<4;i++){
+        double x=[best[(i&1)?@"x1":@"x0"] doubleValue],y=[best[(i&2)?@"y1":@"y0"] doubleValue];
+        double u=((x-v[0][0])*dy2-(y-v[0][1])*dx2)/det,z=(dx1*(y-v[0][1])-dy1*(x-v[0][0]))/det;
+        for(NSInteger j=0;j<2;j++){double p=(m[0][j]+u*(m[1][j]-m[0][j])+z*(m[2][j]-m[0][j]))/(j?height:width);if(!isfinite(p))return nil;lo[j]=MIN(lo[j],p);hi[j]=MAX(hi[j],p);}
+    }
+    if(lo[0]<-.05||lo[1]<-.05||hi[0]>1.05||hi[1]>1.05)return nil;
+    for(NSInteger j=0;j<2;j++){lo[j]=MAX(0,lo[j]);hi[j]=MIN(1,hi[j]);if(hi[j]-lo[j]<.005)return nil;}
+    return @[@(lo[0]),@(lo[1]),@(hi[0]-lo[0]),@(hi[1]-lo[1])];
 }
 + (NSArray *)vacuumZonesForRects:(NSArray *)rects calibration:(NSArray *)points imageWidth:(double)width imageHeight:(double)height {
     if (points.count<3 || !isfinite(width) || !isfinite(height) || width<=0 || height<=0 || !rects.count || rects.count>5) return nil;

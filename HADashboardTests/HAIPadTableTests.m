@@ -437,4 +437,42 @@
     XCTAssertTrue([[d.view hitTest:CGPointMake(2,2) withEvent:nil] isKindOfClass:[UIButton class]]);
 }
 
+- (void)testBuild368FocusUsesRealRoomCoordinates {
+    NSArray *points=@[
+        @{@"map":@{@"x":@0,@"y":@0},@"vacuum":@{@"x":@1000,@"y":@2000}},
+        @{@"map":@{@"x":@100,@"y":@0},@"vacuum":@{@"x":@2000,@"y":@2000}},
+        @{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@1000,@"y":@1000}}];
+    NSDictionary *room=@{@"x0":@1100,@"y0":@1400,@"x1":@1500,@"y1":@1800};
+    NSDictionary *map=@{@"rooms":@{@"5":room},@"vacuum_position":@{@"x":@1200,@"y":@1600},@"active_segments":@[@5]};
+    NSArray *rect=[HAIPadTableConfig vacuumFocusRectForMap:map calibration:points imageWidth:100 imageHeight:100];
+    XCTAssertEqual(rect.count,4u);
+    if(rect.count==4){
+        XCTAssertEqualWithAccuracy([rect[0] doubleValue],.1,.00001);
+        XCTAssertEqualWithAccuracy([rect[1] doubleValue],.2,.00001);
+        XCTAssertEqualWithAccuracy([rect[2] doubleValue],.4,.00001);
+        XCTAssertEqualWithAccuracy([rect[3] doubleValue],.4,.00001);
+    }
+    NSArray *missing=[HAIPadTableConfig vacuumFocusRectForMap:@{} calibration:points imageWidth:100 imageHeight:100];
+    XCTAssertNil(missing);
+    NSArray *invalid=[HAIPadTableConfig vacuumFocusRectForMap:map calibration:@[] imageWidth:100 imageHeight:100];
+    XCTAssertNil(invalid);
+    NSArray *fallback=[HAIPadTableConfig vacuumFocusRectForMap:@{@"rooms":@{@"5":room},@"active_segments":@[@5]} calibration:points imageWidth:100 imageHeight:100];
+    XCTAssertEqualObjects(fallback,rect);
+    NSDictionary *out=@{@"rooms":@{@"5":@{@"x0":@-10000,@"x1":@-5000,@"y0":@0,@"y1":@100}},@"active_segments":@[@5]};
+    NSArray *outside=[HAIPadTableConfig vacuumFocusRectForMap:out calibration:points imageWidth:100 imageHeight:100];
+    XCTAssertNil(outside);
+}
+- (void)testBuild368IndicatorsAndGateDependencies {
+    NSDictionary *card=@{@"type":@"custom:ipad-vacuum",@"entity":@"vacuum.test",@"map_entity":@"camera.map",@"indicators":@[@{@"entity":@"sensor.battery"},@{@"entity":@"sensor.area"},@{@"entity":@"sensor.time"},@{@"entity":@"sensor.phase"}]};
+    NSDictionary *normalized=[HAIPadTableConfig normalizeCard:card];
+    NSArray *ids=[HAIPadTableConfig entityIds:normalized];
+    XCTAssertEqual(ids.count,6u);
+    XCTAssertTrue([ids containsObject:@"sensor.phase"]);
+    NSDictionary *panel=@{@"type":@"custom:ipad-panel",@"layout":@[@{@"height":@100,@"items":@[@{@"kind":@"progress",@"entity":@"sensor.dish"},@{@"kind":@"doors"},@{@"kind":@"action",@"entity":@"switch.gate"},@{@"kind":@"action",@"entity":@"switch.wicket",@"icon_size":@31}]}]};
+    NSDictionary *cfg=[HAIPadTableConfig normalizeCard:panel];
+    NSArray *items=cfg[@"layout"][0][@"items"];
+    XCTAssertEqual(items.count,4u);
+    XCTAssertEqualObjects(items[3][@"icon_size"],@31);
+    XCTAssertTrue([[HAIPadTableConfig entityIds:cfg] containsObject:@"switch.wicket"]);
+}
 @end

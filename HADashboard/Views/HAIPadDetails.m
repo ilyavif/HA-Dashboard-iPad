@@ -47,6 +47,7 @@ static NSDate *StatDate(id raw) {
 @property(nonatomic,copy) NSString *confirmButton;
 @property(nonatomic,copy) void (^confirmAction)(void);
 @property(nonatomic,copy) NSArray<NSString *> *choices;
+@property(nonatomic,copy) NSDictionary *choiceAppearance;
 @property(nonatomic,copy) void (^choiceAction)(NSString *);
 @property(nonatomic,strong) NSMutableIndexSet *multipleSelection;
 @property(nonatomic,copy) void (^multipleAction)(NSIndexSet *);
@@ -80,7 +81,7 @@ static NSDate *StatDate(id raw) {
     self.body=[UIView new]; [self.panel addSubview:self.body];
     UILabel *title=DetailLabel(self.sheetTitle, self.confirmation ? DetailSize(self.confirmation,@"confirmation_font_size",24,16,36) : 23,DetailForeground()); title.tag=100; [self.panel addSubview:title];
     if(self.confirmation){
-        UILabel *message=DetailLabel(self.message,DetailSize(self.confirmation,@"confirmation_font_size",24,16,36)*.8,DetailForeground()); message.tag=103; [self.body addSubview:message];
+        UILabel *message=DetailLabel(self.message,DetailSize(self.confirmation,@"confirmation_font_size",24,16,36)*.8,DetailForeground()); message.tag=103; UIScrollView *messageScroll=[UIScrollView new];messageScroll.tag=106;messageScroll.alwaysBounceVertical=NO;[messageScroll addSubview:message];[self.body addSubview:messageScroll];
         UIButton *cancel=[self button:@"Отмена" action:@selector(close)]; cancel.tag=101; [self.panel addSubview:cancel];
         UIButton *ok=[self button:self.confirmButton ?: @"Подтвердить" action:@selector(confirmed)]; ok.backgroundColor=[UIColor colorWithRed:.10 green:.38 blue:.68 alpha:1]; ok.tag=102; [self.panel addSubview:ok];
     } else {
@@ -94,7 +95,7 @@ static NSDate *StatDate(id raw) {
         CGFloat w=MIN(b.size.width-24,DetailSize(self.confirmation,@"confirmation_width",520,300,800)),h=MIN(b.size.height-24,DetailSize(self.confirmation,@"confirmation_height",270,180,480));
         self.panel.frame=CGRectMake((b.size.width-w)/2,(b.size.height-h)/2,w,h);
         [self.panel viewWithTag:100].frame=CGRectMake(12,10,w-24,54);
-        self.body.frame=CGRectMake(16,65,w-32,MAX(10,h-135)); [self.body viewWithTag:103].frame=self.body.bounds;
+        self.body.frame=CGRectMake(16,65,w-32,MAX(10,h-135)); UIScrollView *messageScroll=(UIScrollView *)[self.body viewWithTag:106];messageScroll.frame=self.body.bounds; UILabel *msg=(UILabel *)[messageScroll viewWithTag:103]; CGFloat messageH=MAX(self.body.bounds.size.height,[msg sizeThatFits:CGSizeMake(self.body.bounds.size.width,CGFLOAT_MAX)].height+12);msg.frame=CGRectMake(0,0,self.body.bounds.size.width,messageH);messageScroll.contentSize=msg.frame.size;
         CGFloat bw=(w-36)/2; [self.panel viewWithTag:101].frame=CGRectMake(12,h-60,bw,48); [self.panel viewWithTag:102].frame=CGRectMake(24+bw,h-60,bw,48);
         return;
     }
@@ -111,7 +112,8 @@ static NSDate *StatDate(id raw) {
     UIView *forecast=[self.body viewWithTag:104]; if(forecast) forecast.frame=self.body.bounds;
     UIScrollView *choices=(UIScrollView *)[self.body viewWithTag:105]; if(choices){
         choices.frame=self.body.bounds;
-        CGFloat y=0; for(UIView *button in choices.subviews) if([button isKindOfClass:[UIButton class]]){button.frame=CGRectMake(4,y,MAX(0,choices.bounds.size.width-8),46);y+=52;}
+        CGFloat rh=DetailSize(self.choiceAppearance,@"choice_row_height",46,42,90),gap=DetailSize(self.choiceAppearance,@"choice_gap",6,2,16);
+        CGFloat y=0; for(UIView *button in choices.subviews) if([button isKindOfClass:[UIButton class]]){button.frame=CGRectMake(4,y,MAX(0,choices.bounds.size.width-8),rh);y+=rh+gap;}
         choices.contentSize=CGSizeMake(choices.bounds.size.width,y);
     }
 }
@@ -161,6 +163,25 @@ static NSDate *StatDate(id raw) {
     UIScrollView *list=[UIScrollView new]; list.tag=105;
     for(NSUInteger i=0;i<choices.count;i++){UIButton *b=[d button:choices[i] action:@selector(choose:)];b.tag=(NSInteger)i;[list addSubview:b];}
     [d.body addSubview:list]; [d.view setNeedsLayout];
+}
++ (void)chooseFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices icons:(NSArray *)icons selected:(NSUInteger)selected appearance:(NSDictionary *)appearance action:(void (^)(NSString *))action {
+    HAIPadDetails *d=[self openFrom:view title:title];if(!d)return;
+    d.choices=[choices copy];d.choiceAction=action;d.choiceAppearance=appearance;d.notice.hidden=YES;
+    CGFloat rh=DetailSize(appearance,@"choice_row_height",58,42,90),gap=DetailSize(appearance,@"choice_gap",6,2,16);
+    d.preferredContentSize=CGSizeMake(DetailSize(appearance,@"choice_width",500,280,800),MIN(650,MAX(240,90+(rh+gap)*choices.count)));
+    UIScrollView *list=[UIScrollView new];list.tag=105;
+    UIColor *normal=[HATheme colorFromStringOrNil:appearance[@"choice_text_color"]] ?: DetailForeground();
+    UIColor *accent=[HATheme colorFromStringOrNil:appearance[@"choice_selected_text_color"]] ?: [UIColor colorWithRed:.55 green:.84 blue:1 alpha:1];
+    for(NSUInteger i=0;i<choices.count;i++){
+        UIButton *b=[d button:i==selected?[choices[i] stringByAppendingString:@"   ✓"]:choices[i] action:@selector(choose:)];b.tag=(NSInteger)i;
+        [b setTitleColor:i==selected?accent:normal forState:UIControlStateNormal];
+        b.titleLabel.font=[UIFont systemFontOfSize:DetailSize(appearance,@"choice_font_size",20,12,32) weight:UIFontWeightSemibold];
+        if(i==selected){b.backgroundColor=[HATheme colorFromStringOrNil:appearance[@"choice_selected_color"]] ?: [UIColor colorWithRed:.13 green:.32 blue:.49 alpha:1];b.accessibilityTraits|=UIAccessibilityTraitSelected;}
+        else if([appearance[@"choice_color"] isKindOfClass:[NSString class]])b.backgroundColor=[HATheme colorFromStringOrNil:appearance[@"choice_color"]] ?: b.backgroundColor;
+        if(i<icons.count && [icons[i] isKindOfClass:[UIImage class]]){[b setImage:icons[i] forState:UIControlStateNormal];b.titleEdgeInsets=UIEdgeInsetsMake(0,14,0,0);b.contentEdgeInsets=UIEdgeInsetsMake(0,18,0,18);}
+        b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[list addSubview:b];
+    }
+    [d.body addSubview:list];[d.view setNeedsLayout];
 }
 + (void)confirmFrom:(UIView *)view title:(NSString *)title message:(NSString *)message button:(NSString *)button appearance:(NSDictionary *)appearance action:(void (^)(void))action {
     UIViewController *c=DetailPresenter(view); if(!c)return;
