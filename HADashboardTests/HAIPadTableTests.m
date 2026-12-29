@@ -291,13 +291,13 @@
         @{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@1000,@"y":@1000}}];
     NSArray *zones=[HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:points imageWidth:100 imageHeight:100];
     XCTAssertEqualObjects(zones,(@[@[@1100,@1400,@1500,@1800]]));
-    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.5,@0.2,@0.1,@0.6]] calibration:points imageWidth:100 imageHeight:100]);
-    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@1.5,@0.6]] calibration:points imageWidth:100 imageHeight:100]);
-    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:@[] imageWidth:100 imageHeight:100]);
+    XCTAssertNil(([HAIPadTableConfig vacuumZonesForRects:@[@[@0.5,@0.2,@0.1,@0.6]] calibration:points imageWidth:100 imageHeight:100]));
+    XCTAssertNil(([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@1.5,@0.6]] calibration:points imageWidth:100 imageHeight:100]));
+    XCTAssertNil(([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:@[] imageWidth:100 imageHeight:100]));
     NSArray *rotated=@[points[0],@{@"map":@{@"x":@100,@"y":@0},@"vacuum":@{@"x":@1000,@"y":@3000}},@{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@2000,@"y":@2000}}];
-    XCTAssertEqualObjects([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:rotated imageWidth:100 imageHeight:100],(@[@[@1200,@2100,@1600,@2500]]));
+    XCTAssertEqualObjects(([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:rotated imageWidth:100 imageHeight:100]),(@[@[@1200,@2100,@1600,@2500]]));
     NSArray *skewed=@[points[0],points[1],@{@"map":@{@"x":@0,@"y":@100},@"vacuum":@{@"x":@1100,@"y":@1000}}];
-    XCTAssertNil([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:skewed imageWidth:100 imageHeight:100]);
+    XCTAssertNil(([HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.2,@0.5,@0.6]] calibration:skewed imageWidth:100 imageHeight:100]));
 }
 - (void)testDishwasherPhaseAndAdjustableRowWidth {
     NSDictionary *item=@{@"kind":@"progress",@"entity":@"sensor.operation",@"phase_entity":@"sensor.phase",@"progress_entity":@"sensor.progress",@"active_states":@[@"run",@"running"],@"state_labels":@{@"ready":@"Готова",@"run":@"Работает"},@"phase_labels":@{@"cleaning":@"Мойка"},@"value_font_size":@36};
