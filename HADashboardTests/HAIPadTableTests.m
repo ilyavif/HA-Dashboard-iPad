@@ -13,6 +13,7 @@
 #import "HAStrings.h"
 #import "HAHistoryManager.h"
 #import "HAIPadDetails.h"
+#import "HATheme.h"
 
 @interface HAHistoryManager (Sampling364Testing)
 + (NSArray *)parseHistoryData:(NSData *)data maxPoints:(NSUInteger)maxPoints;
@@ -31,6 +32,28 @@
 @interface HAIPadTableTests : XCTestCase
 @end
 @implementation HAIPadTableTests
+- (void)testRoomSelectionOrderAndConfirmation {
+    NSArray *ids=@[@"a",@"b",@"c",@"d"];
+    NSArray *order=[HAIPadTableConfig roomIndices:@[@"d",@"a",@"c",@"d",@"gone"] available:ids];
+    XCTAssertEqualObjects(order,(@[@3,@0,@2]));
+    NSArray *names=@[@"Прихожая",@"Гардеробная в прихожей"];
+    XCTAssertEqualObjects([HAIPadTableConfig numberedRooms:names],@"1. Прихожая\n2. Гардеробная в прихожей");
+    XCTAssertEqualObjects([HAIPadTableConfig numberedRooms:@[]],@"");
+}
+- (void)testMoscowScheduleAtMidnightAndManualChoice {
+    NSDictionary *config=@{@"time_zone":@"Europe/Moscow",@"themes":@{@"linen":@{},@"midnight":@{},@"graphite":@{}},
+     @"schedule":@[@{@"from":@"23:00",@"theme":@"midnight"},@{@"from":@"07:00",@"theme":@"linen"},
+                   @{@"from":@"18:00",@"theme":@"graphite"},@{@"from":@"25:02",@"theme":@"linen"}]};
+    HALovelaceDashboard *dashboard=[[HALovelaceDashboard alloc] initWithDictionary:@{@"appearance":config,@"views":@[]}];
+    XCTAssertEqualObjects(dashboard.ipadAppearance,config);
+    // 2025-01-01 00:00 UTC
+    for(NSArray *test in @[@[@0,@"midnight"],@[@239,@"midnight"],@[@240,@"linen"],@[@900,@"graphite"],@[@1200,@"midnight"],@[@1260,@"midnight"]]){
+        NSDate *date=[NSDate dateWithTimeIntervalSince1970:1735689600+[test[0] integerValue]*60];
+        XCTAssertEqualObjects([HATheme ipadThemeForConfig:config mode:@"auto" date:date],test[1]);
+        XCTAssertEqualObjects([HATheme ipadThemeForConfig:config mode:@"linen" date:date],@"linen");
+    }
+}
+
 - (HAEntity *)entity:(NSString *)eid state:(NSString *)state unit:(NSString *)unit {
     return [[HAEntity alloc] initWithDictionary:@{@"entity_id": eid, @"state": state, @"attributes": @{@"unit_of_measurement": unit}}];
 }

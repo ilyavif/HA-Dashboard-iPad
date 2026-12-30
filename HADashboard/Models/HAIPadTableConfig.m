@@ -23,6 +23,19 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
     return s;
 }
 @implementation HAIPadTableConfig
++ (NSArray<NSNumber *> *)roomIndices:(NSArray *)selection available:(NSArray *)ids {
+    NSMutableOrderedSet *ordered=[NSMutableOrderedSet orderedSet];
+    for(NSString *rid in selection){
+        NSUInteger index=[ids indexOfObject:rid];
+        if(index!=NSNotFound)[ordered addObject:@(index)];
+    }
+    return ordered.array;
+}
++ (NSString *)numberedRooms:(NSArray *)names {
+    NSMutableArray *lines=[NSMutableArray array];
+    for(NSString *name in names)[lines addObject:[NSString stringWithFormat:@"%lu. %@",(unsigned long)lines.count+1,name]];
+    return [lines componentsJoinedByString:@"\n"];
+}
 + (BOOL)supportsType:(NSString *)type {
     return [type isEqualToString:@"custom:ipad-table"] || [type isEqualToString:@"custom:ipad-expenses"] || [type isEqualToString:@"custom:ipad-panel"] || [type isEqualToString:@"custom:ipad-vacuum"];
 }
@@ -104,7 +117,7 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
             for (NSUInteger i = 0; i < periods.count; i++) {
                 NSString *totalId = Str(Dict(card[periods[i]])[@"total"]);
                 NSMutableDictionary *total = [(totalId.length ? Spec(totalId, @"₽", nil) : @{@"sum": totals[i], @"unit": @"₽"}) mutableCopy];
-                total[@"color"] = a[@"cost_color"];
+                total[@"color"] = Str(appearance[@"total_color"]) ?: a[@"cost_color"];
                 [totalCells addObject:@{@"value": total}];
             }
             if (!Num(card[@"show_total"]) || [card[@"show_total"] boolValue]) {

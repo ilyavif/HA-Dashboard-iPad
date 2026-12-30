@@ -20,6 +20,10 @@ extern NSString *const HAThemeDidChangeNotification;
 /// Provides semantic colors that adapt based on the selected theme mode.
 /// Supports Auto (system), Gradient (dark + gradient bg), Dark, and Light.
 @interface HATheme : NSObject
++ (NSDictionary *)ipadPalette;
++ (BOOL)useIPadPalette:(NSDictionary *)palette;
++ (NSString *)ipadThemeForConfig:(NSDictionary *)config mode:(NSString *)mode date:(NSDate *)date;
++ (CGFloat)ipadSize:(NSString *)key fallback:(CGFloat)value min:(CGFloat)lo max:(CGFloat)hi;
 
 // Theme mode management
 + (HAThemeMode)currentMode;

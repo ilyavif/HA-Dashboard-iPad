@@ -62,7 +62,9 @@ static UIColor *Color(NSString *value, UIColor *fallback) {
 - (void)configureWithSection:(HADashboardConfigSection *)section entities:(NSDictionary<NSString *,HAEntity *> *)entities {
     self.table = section.customProperties[@"ipadTable"];
     self.entities = entities;
+    self.contentView.layer.cornerRadius=PSize(self.table[@"appearance"],@"corner_radius",[HATheme ipadSize:@"card_radius" fallback:12 min:0 max:36],0,36);
     self.contentView.backgroundColor = Color(self.table[@"appearance"][@"background_color"], [HATheme cellBackgroundColor]);
+    if(self.table[@"appearance"][@"opacity"])self.contentView.backgroundColor=[self.contentView.backgroundColor colorWithAlphaComponent:PSize(self.table[@"appearance"],@"opacity",1,0,1)];
     self.needsRebuild = YES;
     [self setNeedsLayout];
 }

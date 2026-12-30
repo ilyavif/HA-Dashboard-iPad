@@ -2,6 +2,8 @@
 @class HAEntity;
 
 @interface HAIPadTableConfig : NSObject
++ (NSArray<NSNumber *> *)roomIndices:(NSArray *)selection available:(NSArray *)ids;
++ (NSString *)numberedRooms:(NSArray *)names;
 + (BOOL)supportsType:(NSString *)type;
 + (NSDictionary *)normalizeCard:(NSDictionary *)card;
 + (NSArray<NSString *> *)entityIds:(NSDictionary *)config;

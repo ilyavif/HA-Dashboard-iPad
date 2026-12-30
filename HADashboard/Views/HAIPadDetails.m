@@ -20,10 +20,10 @@ static CGFloat DetailSize(NSDictionary *d, NSString *key, CGFloat def, CGFloat l
     NSNumber *n=[d[key] isKindOfClass:[NSNumber class]] ? d[key] : nil;
     return n && isfinite(n.doubleValue) ? MAX(lo,MIN(hi,n.doubleValue)) : def;
 }
-static UIColor *DetailBackground(void) { return [UIColor colorWithRed:.13 green:.16 blue:.20 alpha:1]; }
-static UIColor *DetailForeground(void) { return [UIColor colorWithWhite:.96 alpha:1]; }
-static UIColor *DetailMuted(void) { return [UIColor colorWithRed:.74 green:.79 blue:.86 alpha:1]; }
-static UIColor *DetailGreen(void) { return [UIColor colorWithRed:.53 green:.94 blue:.67 alpha:1]; }
+static UIColor *DetailBackground(void) { return [HATheme colorFromStringOrNil:@"$card"] ?: [UIColor colorWithRed:.13 green:.16 blue:.20 alpha:1]; }
+static UIColor *DetailForeground(void) { return [HATheme colorFromStringOrNil:@"$text"] ?: [UIColor colorWithWhite:.96 alpha:1]; }
+static UIColor *DetailMuted(void) { return [HATheme colorFromStringOrNil:@"$secondary"] ?: [UIColor colorWithRed:.74 green:.79 blue:.86 alpha:1]; }
+static UIColor *DetailGreen(void) { return [HATheme colorFromStringOrNil:@"$success"] ?: [UIColor colorWithRed:.53 green:.94 blue:.67 alpha:1]; }
 static UILabel *DetailLabel(NSString *text, CGFloat size, UIColor *color) {
     UILabel *label=[UILabel new]; label.text=text; label.font=[UIFont systemFontOfSize:size weight:UIFontWeightMedium]; label.textColor=color; label.textAlignment=NSTextAlignmentCenter; label.numberOfLines=0; return label;
 }
@@ -49,8 +49,8 @@ static NSDate *StatDate(id raw) {
 @property(nonatomic,copy) NSArray<NSString *> *choices;
 @property(nonatomic,copy) NSDictionary *choiceAppearance;
 @property(nonatomic,copy) void (^choiceAction)(NSString *);
-@property(nonatomic,strong) NSMutableIndexSet *multipleSelection;
-@property(nonatomic,copy) void (^multipleAction)(NSIndexSet *);
+@property(nonatomic,strong) NSMutableOrderedSet<NSNumber *> *multipleSelection;
+@property(nonatomic,copy) void (^multipleAction)(NSArray<NSNumber *> *);
 @property(nonatomic,assign) BOOL closing;
 @property(nonatomic,strong) NSNumber *tariff;
 @property(nonatomic,strong) UIColor *costColor;
@@ -64,7 +64,7 @@ static NSDate *StatDate(id raw) {
     [c presentViewController:d animated:YES completion:nil]; (void)d.view; return d;
 }
 - (UIButton *)button:(NSString *)title action:(SEL)action {
-    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; [b setTitle:title forState:UIControlStateNormal]; b.titleLabel.font=[UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]; b.backgroundColor=[UIColor colorWithRed:.23 green:.28 blue:.35 alpha:1]; [b setTitleColor:DetailForeground() forState:UIControlStateNormal]; b.layer.cornerRadius=9; [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem]; [b setTitle:title forState:UIControlStateNormal]; b.titleLabel.font=[UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]; b.backgroundColor=[HATheme colorFromStringOrNil:@"$control"] ?: [UIColor colorWithRed:.23 green:.28 blue:.35 alpha:1]; [b setTitleColor:DetailForeground() forState:UIControlStateNormal]; b.layer.cornerRadius=[HATheme ipadSize:@"button_radius" fallback:9 min:0 max:30]; [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside]; return b;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -72,18 +72,18 @@ static NSDate *StatDate(id raw) {
     self.view.accessibilityViewIsModal=YES;
     UIButton *backdrop=[UIButton buttonWithType:UIButtonTypeCustom]; backdrop.frame=self.view.bounds;
     backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.60];
+    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:[HATheme ipadSize:@"dim_opacity" fallback:.60 min:.2 max:.85]];
     backdrop.accessibilityLabel=@"Закрыть окно";
     [backdrop addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:backdrop];
     self.panel=[UIView new]; self.panel.backgroundColor=DetailBackground(); self.panel.opaque=YES;
-    self.panel.layer.cornerRadius=14; self.panel.clipsToBounds=YES; [self.view addSubview:self.panel];
+    self.panel.layer.cornerRadius=[HATheme ipadSize:@"dialog_radius" fallback:14 min:0 max:32]; self.panel.clipsToBounds=YES; [self.view addSubview:self.panel];
     self.body=[UIView new]; [self.panel addSubview:self.body];
     UILabel *title=DetailLabel(self.sheetTitle, self.confirmation ? DetailSize(self.confirmation,@"confirmation_font_size",24,16,36) : 23,DetailForeground()); title.tag=100; [self.panel addSubview:title];
     if(self.confirmation){
-        UILabel *message=DetailLabel(self.message,DetailSize(self.confirmation,@"confirmation_font_size",24,16,36)*.8,DetailForeground()); message.tag=103; UIScrollView *messageScroll=[UIScrollView new];messageScroll.tag=106;messageScroll.alwaysBounceVertical=NO;[messageScroll addSubview:message];[self.body addSubview:messageScroll];
+        UILabel *message=DetailLabel(self.message,DetailSize(self.confirmation,@"confirmation_font_size",24,16,36)*.8,DetailForeground()); if([self.message hasPrefix:@"1. "])message.textAlignment=NSTextAlignmentLeft;message.tag=103; UIScrollView *messageScroll=[UIScrollView new];messageScroll.tag=106;messageScroll.alwaysBounceVertical=NO;[messageScroll addSubview:message];[self.body addSubview:messageScroll];
         UIButton *cancel=[self button:@"Отмена" action:@selector(close)]; cancel.tag=101; [self.panel addSubview:cancel];
-        UIButton *ok=[self button:self.confirmButton ?: @"Подтвердить" action:@selector(confirmed)]; ok.backgroundColor=[UIColor colorWithRed:.10 green:.38 blue:.68 alpha:1]; ok.tag=102; [self.panel addSubview:ok];
+        UIButton *ok=[self button:self.confirmButton ?: @"Подтвердить" action:@selector(confirmed)]; [ok setTitleColor:[HATheme colorFromStringOrNil:@"$on_accent"] ?: UIColor.whiteColor forState:UIControlStateNormal];ok.backgroundColor=[HATheme colorFromStringOrNil:@"$accent"] ?: [UIColor colorWithRed:.10 green:.38 blue:.68 alpha:1]; ok.tag=102; [self.panel addSubview:ok];
     } else {
         UIButton *done=[self button:@"Готово" action:@selector(close)]; done.tag=101; [self.panel addSubview:done];
         self.notice=DetailLabel(@"Загрузка…",18,DetailMuted()); [self.body addSubview:self.notice];
@@ -132,29 +132,61 @@ static NSDate *StatDate(id raw) {
     void (^action)(NSString *)=self.choiceAction; self.choiceAction=nil;
     [self dismissViewControllerAnimated:YES completion:^{if(action)action(choice);}];
 }
+- (void)refreshRoomRows {
+    UIScrollView *list=(UIScrollView *)[self.body viewWithTag:105];
+    NSDictionary *a=self.choiceAppearance;
+    NSMutableOrderedSet *order=[self.multipleSelection mutableCopy];
+    for(NSUInteger i=0;i<self.choices.count;i++)[order addObject:@(i)];
+    NSMutableDictionary *buttons=[NSMutableDictionary dictionary];
+    for(UIView *v in list.subviews)if([v isKindOfClass:UIButton.class])buttons[@(v.tag)]=v;
+    for(NSNumber *n in order){
+        UIButton *row=buttons[n]; if(!row)continue;
+        NSUInteger pos=[self.multipleSelection indexOfObject:n];
+        BOOL chosen=pos!=NSNotFound;
+        row.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
+        row.contentEdgeInsets=UIEdgeInsetsMake(0,55,0,10);
+        row.titleLabel.font=[UIFont systemFontOfSize:DetailSize(a,@"choice_font_size",19,12,30) weight:UIFontWeightMedium];
+        row.titleLabel.adjustsFontSizeToFitWidth=YES;
+        row.titleLabel.minimumScaleFactor=.6;
+        row.backgroundColor=chosen?([HATheme colorFromStringOrNil:a[@"choice_selected_color"]] ?: [HATheme accentColor]):[HATheme controlBackgroundColor];
+        UIColor *fg=chosen?([HATheme colorFromStringOrNil:a[@"choice_selected_text_color"]] ?: UIColor.whiteColor):DetailForeground();
+        [row setTitleColor:fg forState:UIControlStateNormal];
+        UILabel *badge=(UILabel *)[row viewWithTag:9001];
+        badge.text=chosen?[NSString stringWithFormat:@"%lu",(unsigned long)pos+1]:@"";
+        badge.textColor=[HATheme colorFromStringOrNil:a[@"number_color"]] ?: fg;
+        row.accessibilityValue=badge.text;
+        row.accessibilityTraits=UIAccessibilityTraitButton|(chosen?UIAccessibilityTraitSelected:0);
+        [list bringSubviewToFront:row];
+    }
+    [self.view setNeedsLayout];
+}
 - (void)toggleMultiple:(UIButton *)sender {
     if(sender.tag<0 || (NSUInteger)sender.tag>=self.choices.count)return;
-    NSUInteger i=(NSUInteger)sender.tag;
-    if([self.multipleSelection containsIndex:i])[self.multipleSelection removeIndex:i];else[self.multipleSelection addIndex:i];
-    [sender setTitle:[NSString stringWithFormat:@"%@  %@",[self.multipleSelection containsIndex:i]?@"✓":@"○",self.choices[i]] forState:UIControlStateNormal];
+    NSNumber *n=@(sender.tag);
+    if([self.multipleSelection containsObject:n])[self.multipleSelection removeObject:n];
+    else [self.multipleSelection addObject:n];
+    [self refreshRoomRows];
 }
 - (void)finishMultiple {
     if(self.closing)return; self.closing=YES;
-    NSIndexSet *indices=[self.multipleSelection copy]; void (^action)(NSIndexSet *)=self.multipleAction;self.multipleAction=nil;
+    NSArray *indices=self.multipleSelection.array; void (^action)(NSArray<NSNumber *> *)=self.multipleAction;self.multipleAction=nil;
     [self dismissViewControllerAnimated:YES completion:^{if(action)action(indices);}];
 }
-+ (void)chooseMultipleFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices selected:(NSIndexSet *)selected action:(void (^)(NSIndexSet *))action {
++ (void)chooseMultipleFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices ordered:(NSArray<NSNumber *> *)selected appearance:(NSDictionary *)appearance action:(void (^)(NSArray<NSNumber *> *))action {
     HAIPadDetails *d=[self openFrom:view title:title];if(!d)return;
-    d.choices=[choices copy];d.multipleSelection=[selected mutableCopy] ?: [NSMutableIndexSet indexSet];d.multipleAction=action;d.notice.hidden=YES;
-    d.preferredContentSize=CGSizeMake(500,MIN(620,MAX(240,110+52*choices.count)));
+    d.choices=[choices copy];d.choiceAppearance=appearance;d.multipleSelection=[NSMutableOrderedSet orderedSetWithArray:selected];d.multipleAction=action;d.notice.hidden=YES;
+    d.preferredContentSize=CGSizeMake(DetailSize(appearance,@"width",540,320,820),MIN(640,MAX(240,100+(DetailSize(appearance,@"choice_row_height",46,42,90)+DetailSize(appearance,@"choice_gap",6,2,16))*choices.count)));
     UIButton *done=(UIButton *)[d.panel viewWithTag:101];
     [done removeTarget:d action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [done addTarget:d action:@selector(finishMultiple) forControlEvents:UIControlEventTouchUpInside];
     UIScrollView *list=[UIScrollView new];list.tag=105;
     for(NSUInteger i=0;i<choices.count;i++){
-        UIButton *b=[d button:[NSString stringWithFormat:@"%@  %@",[selected containsIndex:i]?@"✓":@"○",choices[i]] action:@selector(toggleMultiple:)];b.tag=(NSInteger)i;[list addSubview:b];
+        UIButton *b=[d button:choices[i] action:@selector(toggleMultiple:)];b.tag=(NSInteger)i;[list addSubview:b];
+        UILabel *badge=DetailLabel(@"",DetailSize(appearance,@"number_font_size",22,13,32),DetailForeground());
+        badge.frame=CGRectMake(4,0,46,DetailSize(appearance,@"choice_row_height",46,42,90));
+        badge.tag=9001;badge.userInteractionEnabled=NO;[b addSubview:badge];
     }
-    [d.body addSubview:list];[d.view setNeedsLayout];
+    [d.body addSubview:list];[d refreshRoomRows];
 }
 + (void)chooseFrom:(UIView *)view title:(NSString *)title choices:(NSArray<NSString *> *)choices action:(void (^)(NSString *))action {
     HAIPadDetails *d=[self openFrom:view title:title]; if(!d)return;

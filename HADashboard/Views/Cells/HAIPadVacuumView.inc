@@ -3,23 +3,36 @@
 #import <QuartzCore/QuartzCore.h>
 
 @interface HAVacuumMapOverlay : UIView
+@property(nonatomic) NSInteger activeZone;
+@property(nonatomic) CGFloat mapZoom;
+@property(nonatomic,strong) UIColor *highlight;
 @property(nonatomic,copy) NSArray<NSValue *> *zones;
 @end
 @implementation HAVacuumMapOverlay
 - (void)drawRect:(CGRect)rect {
     CGContextRef ctx=UIGraphicsGetCurrentContext(); if(!ctx)return;
     CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
-    UIColor *color=Color(@"#60DCCA",[UIColor cyanColor]);
-    CGContextSetLineWidth(ctx,2);
-    NSUInteger i=0;
+    CGFloat zoom=MAX(1,self.mapZoom);
+    CGContextSetLineWidth(ctx,2/zoom);
+    NSInteger i=0;
     for(NSValue *val in self.zones){
-        CGRect n=[val CGRectValue],r=CGRectMake(n.origin.x*w,n.origin.y*h,n.size.width*w,n.size.height*h);
-        CGContextSetFillColorWithColor(ctx,[color colorWithAlphaComponent:.23].CGColor);CGContextFillRect(ctx,r);
+        CGRect n=val.CGRectValue,r=CGRectMake(n.origin.x*w,n.origin.y*h,n.size.width*w,n.size.height*h);
+        BOOL active=i==self.activeZone;
+        UIColor *color=active?(self.highlight ?: UIColor.cyanColor):UIColor.whiteColor;
+        CGContextSetFillColorWithColor(ctx,[color colorWithAlphaComponent:active?.28:.12].CGColor);
+        CGContextFillRect(ctx,r);
         CGContextSetStrokeColorWithColor(ctx,color.CGColor);CGContextStrokeRect(ctx,r);
         CGContextSetFillColorWithColor(ctx,color.CGColor);
-        for(int j=0;j<4;j++){CGFloat x=(j&1)?CGRectGetMaxX(r):CGRectGetMinX(r),y=(j&2)?CGRectGetMaxY(r):CGRectGetMinY(r); CGContextFillEllipseInRect(ctx,CGRectMake(x-5,y-5,10,10));}
-        NSString *label=[NSString stringWithFormat:@"%lu",(unsigned long)++i];
-        [label drawAtPoint:CGPointMake(r.origin.x+5,r.origin.y+4) withAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:17],NSForegroundColorAttributeName:[UIColor whiteColor]}];
+        if(active)for(int j=0;j<4;j++){
+            CGFloat x=(j&1)?CGRectGetMaxX(r):CGRectGetMinX(r),y=(j&2)?CGRectGetMaxY(r):CGRectGetMinY(r);
+            CGContextFillEllipseInRect(ctx,CGRectMake(x-7/zoom,y-7/zoom,14/zoom,14/zoom));
+        }
+        NSString *label=[NSString stringWithFormat:@"%ld",(long)++i];
+        NSDictionary *attrs=@{NSFontAttributeName:[UIFont boldSystemFontOfSize:16/zoom],NSForegroundColorAttributeName:UIColor.whiteColor};
+        CGSize sz=[label sizeWithAttributes:attrs];
+        CGContextSetFillColorWithColor(ctx,[UIColor colorWithWhite:0 alpha:.65].CGColor);
+        CGContextFillEllipseInRect(ctx,CGRectMake(CGRectGetMidX(r)-11/zoom,CGRectGetMidY(r)-11/zoom,22/zoom,22/zoom));
+        [label drawAtPoint:CGPointMake(CGRectGetMidX(r)-sz.width/2,CGRectGetMidY(r)-sz.height/2) withAttributes:attrs];
     }
 }
 @end
@@ -90,6 +103,8 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
 @property(nonatomic,assign) BOOL roomsRequested;
 @property(nonatomic,assign) BOOL editing;
 @property(nonatomic,assign) NSInteger editIndex;
+@property(nonatomic,assign) NSInteger priorZone;
+@property(nonatomic,assign) NSInteger activeZone;
 @property(nonatomic,assign) NSInteger editCorner;
 @property(nonatomic,assign) CGPoint touchStart;
 @property(nonatomic,assign) CGRect editRect;
@@ -103,7 +118,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
 @implementation HAIPadVacuumView
 - (instancetype)initWithFrame:(CGRect)frame {
     if((self=[super initWithFrame:frame])){
-        _zones=[NSMutableArray array];_selectedRooms=[NSMutableOrderedSet orderedSet];_rooms=@[];_mode=@"all";_dirty=YES;
+        _activeZone=-1;_zones=[NSMutableArray array];_selectedRooms=[NSMutableOrderedSet orderedSet];_rooms=@[];_mode=@"all";_dirty=YES;
         _mapScroll=[UIScrollView new];_mapScroll.delegate=self;_mapScroll.clipsToBounds=YES;_mapScroll.minimumZoomScale=1;_mapScroll.maximumZoomScale=8;_mapScroll.bouncesZoom=YES;_mapScroll.showsHorizontalScrollIndicator=NO;_mapScroll.showsVerticalScrollIndicator=NO;_mapScroll.accessibilityIdentifier=@"ipad-vacuum-map-scroll";
         if(@available(iOS 11.0,*))_mapScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
         [self addSubview:_mapScroll];_mapCanvas=[UIView new];[_mapScroll addSubview:_mapCanvas];
@@ -115,6 +130,9 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
         _chrome=[UIView new];[self addSubview:_chrome];
         [self bringSubviewToFront:_mapScroll];
         UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(fitMap:)];doubleTap.numberOfTapsRequired=2;[_mapScroll addGestureRecognizer:doubleTap];
+        UITapGestureRecognizer *pick=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pickZone:)];
+        [pick requireGestureRecognizerToFail:doubleTap];
+        [_overlay addGestureRecognizer:pick];
         _resetMap=YES;
         NSURLSessionConfiguration *sc=[NSURLSessionConfiguration ephemeralSessionConfiguration];
         sc.requestCachePolicy=NSURLRequestReloadIgnoringLocalCacheData;sc.timeoutIntervalForRequest=12;sc.timeoutIntervalForResource=15;sc.URLCache=nil;
@@ -279,13 +297,13 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     return names;
 }
 - (void)chooseRooms {
-    NSMutableArray *names=[NSMutableArray array],*ids=[NSMutableArray array];NSMutableIndexSet *selected=[NSMutableIndexSet indexSet];
-    for(id raw in self.rooms){NSDictionary *r=PDict(raw);NSString *eid=PString(r[@"id"]);if(!eid.length || [ids containsObject:eid])continue; if([self.selectedRooms containsObject:eid])[selected addIndex:ids.count];[ids addObject:eid];[names addObject:PString(r[@"name"]) ?: eid];}
+    NSMutableArray *names=[NSMutableArray array],*ids=[NSMutableArray array];
+    for(id raw in self.rooms){NSDictionary *r=PDict(raw);NSString *eid=PString(r[@"id"]);if(!eid.length || [ids containsObject:eid])continue; [ids addObject:eid];[names addObject:PString(r[@"name"]) ?: eid];}
     if(!names.count){self.statusMessage=@"Нет сопоставленных комнат Matter. Проверьте настройки сущности HA.";[self refresh];return;}
     __weak typeof(self) weak=self;
-    [HAIPadDetails chooseMultipleFrom:self title:@"Комнаты уборки" choices:names selected:selected action:^(NSIndexSet *indices){
+    [HAIPadDetails chooseMultipleFrom:self title:@"Комнаты уборки" choices:names ordered:[HAIPadTableConfig roomIndices:self.selectedRooms.array available:ids] appearance:PDict(self.config[@"room_picker"]) action:^(NSArray<NSNumber *> *indices){
         HAIPadVacuumView *s=weak;if(!s || ![s robot] || s.expanded || [HAIPadTableConfig vacuumUsesExpandedMap:s.config state:[s robot].state])return;
-        [s.selectedRooms removeAllObjects];[indices enumerateIndexesUsingBlock:^(NSUInteger idx,BOOL *stop){if(idx<ids.count)[s.selectedRooms addObject:ids[idx]];}];
+        [s.selectedRooms removeAllObjects];for(NSNumber *idx in indices)if(idx.unsignedIntegerValue<ids.count)[s.selectedRooms addObject:ids[idx.unsignedIntegerValue]];
         [s.zones removeAllObjects];s.mode=@"rooms";s.zoneEditMode=NO;s.statusMessage=nil;[s refresh];
     }];
 }
@@ -312,8 +330,8 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     else if([kind isEqual:@"dock"]){if([state isEqual:@"docked"]||[state isEqual:@"returning"])return;service=@"return_to_base";title=@"Вернуть пылесос на базу?";button=@"На базу";message=@"Текущая уборка будет завершена.";}
     else if([state isEqual:@"paused"]){title=@"Продолжить уборку?";button=@"Продолжить";message=@"Продолжить текущую программу.";}
     else if([@[@"docked",@"idle"] containsObject:state]){
-        if([mode isEqual:@"rooms"]){if(!self.selectedRooms.count)return;service=@"clean_area";data=@{@"cleaning_area_id":self.selectedRooms.array};message=[[self selectedRoomNames] componentsJoinedByString:@"\n"];}
-        else if([mode isEqual:@"zones"]){NSArray *z=[self zoneData];if(!z.count || ![self canZone])return;domain=PString(self.config[@"zone_domain"]) ?: @"dreame_vacuum";service=PString(self.config[@"zone_service"]) ?: @"vacuum_clean_zone";eid=[self zoneEntity];data=@{PString(self.config[@"zone_data_key"]) ?: @"zone":z};message=[NSString stringWithFormat:@"Выбрано зон: %lu",(unsigned long)z.count];}
+        if([mode isEqual:@"rooms"]){if(!self.selectedRooms.count)return;service=@"clean_area";data=@{@"cleaning_area_id":self.selectedRooms.array};message=[HAIPadTableConfig numberedRooms:[self selectedRoomNames]];}
+        else if([mode isEqual:@"zones"]){if(self.editing)return;NSArray *z=[self zoneData];if(!z.count || ![self canZone])return;domain=PString(self.config[@"zone_domain"]) ?: @"dreame_vacuum";service=PString(self.config[@"zone_service"]) ?: @"vacuum_clean_zone";eid=[self zoneEntity];data=@{PString(self.config[@"zone_data_key"]) ?: @"zone":z};message=[NSString stringWithFormat:@"Выбрано зон: %lu",(unsigned long)z.count];}
     }else return;
     if(!eid.length)return;
     NSString *expectedState=[state copy],*expectedMode=[mode copy];NSDictionary *config=self.config;
@@ -323,6 +341,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
         HAIPadVacuumView *s=weak;HAEntity *live=[s robot];
         if(!s || ![s.config isEqual:config] || ![live.state isEqual:expectedState] || ![s.mode isEqual:expectedMode] || !PLive(eid))return;
         if([service isEqual:@"clean_area"] && ![s.selectedRooms.array isEqual:rooms])return;
+        if(s.editing)return;
         if([expectedMode isEqual:@"zones"] && [kind isEqual:@"start"] && ![expectedState isEqual:@"paused"] && (![s.zones isEqual:zones] || ![s.frameCalibration isEqual:cal] || ![s canZone] || ![[s zoneData] isEqual:data[PString(config[@"zone_data_key"]) ?: @"zone"]]))return;
         [s sendDomain:domain service:service entity:eid data:data];
     };
@@ -389,7 +408,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     UIEdgeInsets inset=UIEdgeInsetsMake(y,x,y,x);
     if(!UIEdgeInsetsEqualToEdgeInsets(self.mapScroll.contentInset,inset))self.mapScroll.contentInset=inset;
 }
-- (void)scrollViewDidZoom:(UIScrollView *)scrollView {if(scrollView==self.mapScroll)[self centerMapInsets];}
+- (void)scrollViewDidZoom:(UIScrollView *)scrollView {if(scrollView==self.mapScroll){[self centerMapInsets];self.overlay.mapZoom=scrollView.zoomScale;[self.overlay setNeedsDisplay];}}
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {if(scrollView==self.mapScroll)self.manualMap=YES;}
 - (void)scrollViewWillBeginZooming:(UIScrollView *)scrollView withView:(UIView *)view {if(scrollView==self.mapScroll && scrollView.pinchGestureRecognizer.numberOfTouches>=2)self.manualMap=YES;}
 - (void)fitMap:(UITapGestureRecognizer *)gesture {self.manualMap=YES;self.lastFocus=nil;[self.mapScroll setZoomScale:1 animated:YES];}
@@ -432,7 +451,10 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     }
     self.overlay.zones=self.zones;[self.overlay setNeedsDisplay];
     BOOL editingAllowed=!self.expanded && self.zoneEditMode && [self.mode isEqual:@"zones"] && [self canZone];
-    self.overlay.userInteractionEnabled=editingAllowed;self.zonePan.enabled=editingAllowed;
+    self.overlay.activeZone=editingAllowed?self.activeZone:-1;
+    self.overlay.mapZoom=scroll.zoomScale;
+    self.overlay.highlight=PColor([self appearance],@"zone_color",Color(@"#60DCCA",UIColor.cyanColor));
+    self.overlay.userInteractionEnabled=editingAllowed || (!self.expanded && self.zones.count && [self.mode isEqual:@"zones"]);self.zonePan.enabled=editingAllowed;
     scroll.panGestureRecognizer.minimumNumberOfTouches=editingAllowed?2:1;
     self.mapImage.alpha=[self mapFresh]?1:.45;
 }
@@ -474,7 +496,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     self.expanded=expanded;NSDictionary *a=[self appearance];CGFloat pad=PSize(a,@"padding",12,4,30),gap=PSize(a,@"gap",8,4,20),font=PSize(a,@"font_size",19,12,30),w=size.width-2*pad,h=size.height-2*pad;
     if(w<120||h<180)return;
     CGPoint oldOffset=self.parameterScroll.contentOffset;self.chrome.frame=self.bounds;for(UIView *sub in self.chrome.subviews)[sub removeFromSuperview];
-    UIColor *fg=[HATheme primaryTextColor],*muted=[HATheme secondaryTextColor],*blue=Color(@"#60A5FA",fg);
+    UIColor *fg=[HATheme primaryTextColor],*muted=[HATheme secondaryTextColor],*blue=[HATheme colorFromStringOrNil:@"$accent"] ?: Color(@"#60A5FA",fg);
     self.backgroundColor=PColor(a,@"background_color",Color(@"#232A35",[UIColor darkGrayColor]));
     PLabel(self.chrome,PString(self.config[@"title"]) ?: @"Пылесос",CGRectMake(pad,pad,w*(expanded?.30:.56),34),font*1.35,fg,NSTextAlignmentLeft);
     NSDictionary *defaults=@{@"docked":@"На базе",@"cleaning":@"Уборка",@"returning":@"Возвращается",@"paused":@"Пауза",@"idle":@"Ожидает",@"error":@"Ошибка",@"unavailable":@"Недоступен"};
@@ -499,6 +521,8 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
         UIView *left=[[UIView alloc] initWithFrame:CGRectMake(pad,mapY,leftW,mainH)];[self.chrome addSubview:left];
         NSArray *parameters=PArray(self.config[@"parameters"]);CGFloat rowH=MAX(44,MIN(PSize(a,@"parameter_height",64,44,100),(mainH-gap*(parameters.count))/(parameters.count+1)));
         UIScrollView *scroll=[[UIScrollView alloc] initWithFrame:left.bounds];[left addSubview:scroll];scroll.alwaysBounceVertical=NO;self.parameterScroll=scroll;
+        for(UIView *parent=self.superview;parent;parent=parent.superview)for(UIGestureRecognizer *g in parent.gestureRecognizers)
+            if([g isKindOfClass:UIScreenEdgePanGestureRecognizer.class] || ([parent.accessibilityIdentifier isEqual:@"ipad-dashboard-root"] && [g isKindOfClass:UIPanGestureRecognizer.class]))[scroll.panGestureRecognizer requireGestureRecognizerToFail:g];
         NSString *modeLabel=[self.mode isEqual:@"zones"]?[NSString stringWithFormat:@"Зоны: %lu",(unsigned long)self.zones.count]:[self.mode isEqual:@"rooms"]?(self.selectedRooms.count?[[self selectedRoomNames] componentsJoinedByString:@", "]:@"Выбрать комнаты"):@"Выбрать комнаты";
         PLabel(scroll,@"Уборка",CGRectMake(8,0,leftW-16,rowH*.4),font*.85,muted,NSTextAlignmentLeft);
         CGFloat roomW=leftW*.74-3,roomFont=PSize(a,@"room_font_size",font,12,28);
@@ -508,8 +532,26 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
         HAPanelButton *allButton=PButton(scroll,@"Вся",CGRectMake(leftW*.74,rowH*.4,leftW*.26,labelsHeight),fg,e!=nil,^{HAIPadVacuumView *s=weak;s.mode=@"all";s.zoneEditMode=NO;[s.zones removeAllObjects];[s.selectedRooms removeAllObjects];s.statusMessage=nil;[s refresh];});
         UIColor *selectionColor=PColor(a,@"selected_control_color",Color(@"#215F91",blue));if([self.mode isEqual:@"all"])allButton.backgroundColor=selectionColor;else if([self.mode isEqual:@"rooms"]&&self.selectedRooms.count)roomsButton.backgroundColor=selectionColor;
         CGFloat y=rowH*.4+labelsHeight+gap;for(id p in parameters){CGFloat ph=PSize(PDict(p),@"height",rowH,44,130);[self parameter:PDict(p) in:scroll frame:CGRectMake(0,y,leftW,ph)];y+=ph+gap;}scroll.contentSize=CGSizeMake(leftW,y);scroll.contentOffset=CGPointMake(0,MAX(0,MIN(oldOffset.y,y-mainH)));
-        CGFloat bh=42; PButton(self.chrome,self.zoneEditMode?@"Завершить выбор":@"Выбрать зону",CGRectMake(mapX,mapY+mainH-bh-28,mapW*.6-3,bh),blue,[self canZone],^{HAIPadVacuumView *s=weak;s.mode=@"zones";s.zoneEditMode=!s.zoneEditMode;[s.selectedRooms removeAllObjects];s.statusMessage=s.zoneEditMode?@"Один палец — зона, два — карта":nil;[s refresh];});
-        PButton(self.chrome,@"Сбросить зоны",CGRectMake(mapX+mapW*.6,mapY+mainH-bh-28,mapW*.4,bh),fg,[self.mode isEqual:@"zones"],^{HAIPadVacuumView *s=weak;[s.zones removeAllObjects];s.mode=@"zones";s.zoneEditMode=YES;[s refresh];});
+        CGFloat bh=44,zoneY=mapY+mainH-bh-28;
+        BOOL hasZones=self.zones.count>0 && [self.mode isEqual:@"zones"];
+        if(!hasZones)self.activeZone=-1;
+        BOOL selected=hasZones && self.activeZone>=0 && self.activeZone<(NSInteger)self.zones.count;
+        CGFloat first=hasZones?mapW*.39:mapW;
+        PButton(self.chrome,self.zoneEditMode?@"Готово":(hasZones?@"Изменить зоны":@"Выбрать зону"),CGRectMake(mapX,zoneY,first-4,bh),blue,[self canZone],^{
+            HAIPadVacuumView *s=weak;s.mode=@"zones";s.zoneEditMode=!s.zoneEditMode;[s.selectedRooms removeAllObjects];
+            s.statusMessage=s.zoneEditMode?@"Один палец — зона, два — карта":nil;[s refresh];
+        });
+        if(hasZones){
+            NSString *del=selected?[NSString stringWithFormat:@"× Удалить %ld",(long)self.activeZone+1]:@"Удалить";
+            PButton(self.chrome,del,CGRectMake(mapX+first,zoneY,mapW*.32-4,bh),[HATheme destructiveColor],selected && self.zoneEditMode,^{
+                HAIPadVacuumView *s=weak;
+                if(!s || s.editing || s.activeZone<0 || s.activeZone>=(NSInteger)s.zones.count)return;
+                [s.zones removeObjectAtIndex:s.activeZone];s.activeZone=-1;s.statusMessage=nil;[s refresh];
+            });
+            PButton(self.chrome,@"Сбросить все",CGRectMake(mapX+mapW*.71,zoneY,mapW*.29,bh),fg,YES,^{
+                HAIPadVacuumView *s=weak;if(s.editing)return;[s.zones removeAllObjects];s.activeZone=-1;s.zoneEditMode=YES;[s refresh];
+            });
+        }
         PLabel(self.chrome,[self lastCleaning],CGRectMake(mapX,mapY+mainH-26,mapW,26),font,muted,NSTextAlignmentCenter);
         mainH-=bh+32;
     }
@@ -542,28 +584,63 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     [self bringSubviewToFront:self.mapScroll];
     
 }
+- (void)pickZone:(UITapGestureRecognizer *)tap {
+    if(self.expanded || self.editing || ![self canZone] || !self.zones.count)return;
+    CGSize size=self.overlay.bounds.size;if(size.width<=0 || size.height<=0)return;
+    CGPoint p=[tap locationInView:self.overlay];p.x/=size.width;p.y/=size.height;
+    // Cycle through overlapping rectangles without disturbing drawing order.
+    NSInteger count=(NSInteger)self.zones.count;
+    for(NSInteger n=1;n<=count;n++){
+        NSInteger i=(self.activeZone+n)%count;
+        if(!CGRectContainsPoint(self.zones[i].CGRectValue,p))continue;
+        self.activeZone=i;self.zoneEditMode=YES;self.statusMessage=nil;[self refresh];return;
+    }
+}
 - (void)editZone:(UIPanGestureRecognizer *)pan {
     CGSize size=self.overlay.bounds.size;if(size.width<=0 || size.height<=0)return;
-    CGPoint p=[pan locationInView:self.overlay];p=CGPointMake(MAX(0,MIN(1,p.x/size.width)),MAX(0,MIN(1,p.y/size.height)));
+    CGPoint p=[pan locationInView:self.overlay];
     if(pan.state==UIGestureRecognizerStateBegan){
-        self.editing=YES;self.editIndex=-1;self.editCorner=-1;self.newZone=NO;self.touchStart=p;
-        for(NSInteger i=(NSInteger)self.zones.count-1;i>=0;i--){
-            CGRect r=[self.zones[i] CGRectValue];for(NSInteger j=0;j<4;j++){CGPoint c=CGPointMake(j&1?CGRectGetMaxX(r):CGRectGetMinX(r),j&2?CGRectGetMaxY(r):CGRectGetMinY(r));if(hypot((c.x-p.x)*size.width,(c.y-p.y)*size.height)<23/MAX(1,self.mapScroll.zoomScale)){self.editIndex=i;self.editCorner=j;break;}}
-            if(self.editIndex>=0 || CGRectContainsPoint(r,p)){self.editIndex=i;self.editRect=r;break;}
+        if(![self canZone] || !self.zoneEditMode){self.editIndex=-1;return;}
+        CGPoint delta=[pan translationInView:self.overlay];p.x-=delta.x;p.y-=delta.y;
+    }
+    p=CGPointMake(MAX(0,MIN(1,p.x/size.width)),MAX(0,MIN(1,p.y/size.height)));
+    if(pan.state==UIGestureRecognizerStateBegan){
+        self.priorZone=self.activeZone;self.editing=YES;self.editIndex=-1;self.editCorner=-1;self.newZone=NO;self.touchStart=p;
+        CGFloat zoom=MAX(1,self.mapScroll.zoomScale);
+        for(NSInteger pass=-1;pass<(NSInteger)self.zones.count;pass++){
+            NSInteger i=pass<0?self.activeZone:(NSInteger)self.zones.count-1-pass;
+            if(i<0 || i>=(NSInteger)self.zones.count || (pass>=0 && i==self.activeZone))continue;
+            CGRect r=self.zones[i].CGRectValue;
+            CGFloat best=PSize([self appearance],@"zone_hit_radius",25,16,40);
+            BOOL center=CGRectContainsPoint(r,p) && hypot((p.x-CGRectGetMidX(r))*size.width,(p.y-CGRectGetMidY(r))*size.height)*zoom<MIN(12,MIN(r.size.width*size.width,r.size.height*size.height)*zoom*.38);
+            if(!center && i==self.activeZone)for(NSInteger j=0;j<4;j++){
+                CGFloat x=j&1?CGRectGetMaxX(r):CGRectGetMinX(r),y=j&2?CGRectGetMaxY(r):CGRectGetMinY(r);
+                CGFloat dist=hypot((x-p.x)*size.width,(y-p.y)*size.height)*zoom;
+                if(dist<best){best=dist;self.editCorner=j;}
+            }
+            if(self.editCorner>=0 || CGRectContainsPoint(r,p)){self.editIndex=i;self.editRect=r;break;}
         }
         if(self.editIndex<0 && self.zones.count<5){self.newZone=YES;self.editIndex=(NSInteger)self.zones.count;self.editCorner=3;self.editRect=CGRectMake(p.x,p.y,0,0);[self.zones addObject:[NSValue valueWithCGRect:self.editRect]];}
+        if(self.editIndex>=0)self.overlay.activeZone=self.activeZone=self.editIndex;
+        [self.overlay setNeedsDisplay];
     }
+    if(!self.editing)return;
     if(self.editIndex>=0 && self.editIndex<(NSInteger)self.zones.count && (pan.state==UIGestureRecognizerStateChanged||pan.state==UIGestureRecognizerStateEnded)){
         CGRect r=self.editRect;
-        if(self.editCorner>=0){CGFloat x=self.editCorner&1?CGRectGetMinX(r):CGRectGetMaxX(r),y=self.editCorner&2?CGRectGetMinY(r):CGRectGetMaxY(r);r=CGRectMake(MIN(x,p.x),MIN(y,p.y),fabs(x-p.x),fabs(y-p.y));}
+        if(self.editCorner>=0){
+            if(!self.newZone){
+                CGFloat cx=self.editCorner&1?CGRectGetMaxX(r):CGRectGetMinX(r),cy=self.editCorner&2?CGRectGetMaxY(r):CGRectGetMinY(r);
+                p.x=MAX(0,MIN(1,cx+p.x-self.touchStart.x));p.y=MAX(0,MIN(1,cy+p.y-self.touchStart.y));
+            }
+            CGFloat x=self.editCorner&1?CGRectGetMinX(r):CGRectGetMaxX(r),y=self.editCorner&2?CGRectGetMinY(r):CGRectGetMaxY(r);r=CGRectMake(MIN(x,p.x),MIN(y,p.y),fabs(x-p.x),fabs(y-p.y));}
         else {r.origin.x=MAX(0,MIN(1-r.size.width,r.origin.x+p.x-self.touchStart.x));r.origin.y=MAX(0,MIN(1-r.size.height,r.origin.y+p.y-self.touchStart.y));}
         self.zones[self.editIndex]=[NSValue valueWithCGRect:r];self.overlay.zones=self.zones;[self.overlay setNeedsDisplay];
     }
     if(pan.state==UIGestureRecognizerStateEnded||pan.state==UIGestureRecognizerStateCancelled||pan.state==UIGestureRecognizerStateFailed){
         if(self.editIndex>=0 && self.editIndex<(NSInteger)self.zones.count){
             CGRect r=[self.zones[self.editIndex] CGRectValue];
-            if(pan.state!=UIGestureRecognizerStateEnded){if(self.newZone)[self.zones removeObjectAtIndex:self.editIndex];else self.zones[self.editIndex]=[NSValue valueWithCGRect:self.editRect];}
-            else if(r.size.width*size.width*self.mapScroll.zoomScale<12||r.size.height*size.height*self.mapScroll.zoomScale<12)[self.zones removeObjectAtIndex:self.editIndex];
+            if(pan.state!=UIGestureRecognizerStateEnded || r.size.width*size.width*self.mapScroll.zoomScale<12 || r.size.height*size.height*self.mapScroll.zoomScale<12){self.activeZone=self.priorZone;if(self.newZone)[self.zones removeObjectAtIndex:self.editIndex];else self.zones[self.editIndex]=[NSValue valueWithCGRect:self.editRect];}
+
         }
         self.editing=NO;self.statusMessage=nil;[self refresh];[self fetchMap];
     }

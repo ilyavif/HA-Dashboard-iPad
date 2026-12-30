@@ -398,6 +398,8 @@ static NSArray<UIColor *> *sColorPalette;
 
     // Name from section title or primary entity
     self.nameLabel.text = section.title ?: primary.friendlyName ?: primaryId;
+    if([props[@"detail_on_tap"] boolValue] && [props[@"detail_title"] isKindOfClass:NSString.class] && !section.title.length)
+        self.nameLabel.text=[props[@"detail_title"] componentsSeparatedByString:@" · "].firstObject;
 
     // Primary value — hide for timeline mode (state shown in bars)
     if (primary && !self.isTimelineMode) {
@@ -435,6 +437,8 @@ static NSArray<UIColor *> *sColorPalette;
     // Hours to show (history-graph cards may specify 72h, 168h, etc.)
     NSNumber *hours = props[@"hours_to_show"];
     self.hoursToShow = [hours isKindOfClass:[NSNumber class]] && hours.integerValue > 0 ? hours.integerValue : 24;
+    self.graphView.graphLineWidth=[props[@"line_width"] isKindOfClass:NSNumber.class]?MAX(.5,MIN(5,[props[@"line_width"] doubleValue])):0;
+    self.graphView.axisFontSize=[props[@"axis_font_size"] isKindOfClass:NSNumber.class]?MAX(8,MIN(22,[props[@"axis_font_size"] doubleValue])):0;
     self.graphView.axisTimeFormat = self.hoursToShow <= 24 ? @"HH:mm" : nil;
 
     // Show config: extrema, average

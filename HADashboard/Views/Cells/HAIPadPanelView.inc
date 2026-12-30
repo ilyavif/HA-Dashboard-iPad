@@ -18,8 +18,8 @@ static CGFloat PSize(NSDictionary *d, NSString *k, CGFloat def, CGFloat lo, CGFl
     NSNumber *n = PNumber(d[k]); return n ? MAX(lo, MIN(hi, n.doubleValue)) : def;
 }
 static UIColor *PColor(NSDictionary *d, NSString *k, UIColor *fallback) { return Color(PString(d[k]), fallback); }
-static UIColor *PGreen(void) { return Color(@"#86EFAC", [UIColor greenColor]); }
-static UIColor *PAmber(void) { return Color(@"#FBBF24", [UIColor orangeColor]); }
+static UIColor *PGreen(void) { return [HATheme colorFromStringOrNil:@"$success"] ?: Color(@"#86EFAC", [UIColor greenColor]); }
+static UIColor *PAmber(void) { return [HATheme colorFromStringOrNil:@"$warning"] ?: Color(@"#FBBF24", [UIColor orangeColor]); }
 static NSString *PFormat(NSNumber *n, NSInteger decimals, NSString *unit) {
     if (!n) return @"—";
     NSNumberFormatter *f = [[NSNumberFormatter alloc] init];
@@ -71,7 +71,8 @@ static HAPanelButton *PButton(UIView *v, NSString *title, CGRect r, UIColor *c, 
     b.frame = r; [b setTitle:title forState:UIControlStateNormal]; [b setTitleColor:c forState:UIControlStateNormal]; [b setTitleColor:[c colorWithAlphaComponent:.4] forState:UIControlStateDisabled]; b.tintColor = c;
     b.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     b.titleLabel.adjustsFontSizeToFitWidth = YES;
-    b.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:.08]; b.layer.cornerRadius = 8;
+    b.backgroundColor = [HATheme colorFromStringOrNil:@"$control"] ?: [[UIColor whiteColor] colorWithAlphaComponent:.08];
+    b.layer.cornerRadius = [HATheme ipadSize:@"button_radius" fallback:8 min:0 max:32];
     b.enabled = enabled; b.handler = handler;
     [b addTarget:b action:@selector(pressed) forControlEvents:UIControlEventTouchUpInside];
     [v addSubview:b]; return b;
@@ -85,6 +86,10 @@ static HAPanelButton *PButton(UIView *v, NSString *title, CGRect r, UIColor *c, 
 static HAPanelSwitch *PSwitch(UIView *v, CGRect r, BOOL on, BOOL enabled, void (^handler)(BOOL)) {
     HAPanelSwitch *s = [[HAPanelSwitch alloc] initWithFrame:CGRectZero];
     s.transform = CGAffineTransformMakeScale(.78, .78); s.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+    if([HATheme ipadPalette]){
+        s.onTintColor=[HATheme switchTintColor];s.tintColor=[HATheme colorFromStringOrNil:@"$switch_off"];
+        s.layer.cornerRadius=15.5;s.backgroundColor=s.tintColor;
+    }
     s.on = on; s.enabled = enabled; s.handler = handler;
     [s addTarget:s action:@selector(changed) forControlEvents:UIControlEventValueChanged]; [v addSubview:s]; return s;
 }
@@ -154,11 +159,11 @@ static NSString *PGateService(HAEntity *e) {
 @implementation HALightPanelSheet
 - (void)viewDidLoad {
     [super viewDidLoad]; self.view.backgroundColor=[UIColor clearColor]; self.view.accessibilityViewIsModal=YES;
-    HAPanelButton *backdrop=PButton(self.view,@"",self.view.bounds,[UIColor whiteColor],YES,^{ });
+    HAPanelButton *backdrop=PButton(self.view,@"",self.view.bounds,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),YES,^{ });
     __weak typeof(self) weakSelf=self; backdrop.handler=^{[weakSelf dismissViewControllerAnimated:YES completion:nil];};
-    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:.60];backdrop.layer.cornerRadius=0;
+    backdrop.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:[HATheme ipadSize:@"dim_opacity" fallback:.60 min:.2 max:.85]];backdrop.layer.cornerRadius=0;
     backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;backdrop.accessibilityLabel=@"Закрыть окно";
-    self.sheetPanel=[UIView new]; self.sheetPanel.backgroundColor=Color(@"#202630",[UIColor blackColor]); self.sheetPanel.opaque=YES; self.sheetPanel.layer.cornerRadius=14; self.sheetPanel.clipsToBounds=YES;
+    self.sheetPanel=[UIView new]; self.sheetPanel.backgroundColor=[HATheme colorFromStringOrNil:@"$card"] ?: Color(@"#202630",[UIColor blackColor]); self.sheetPanel.opaque=YES; self.sheetPanel.layer.cornerRadius=[HATheme ipadSize:@"dialog_radius" fallback:14 min:0 max:32]; self.sheetPanel.clipsToBounds=YES;
     [self.view addSubview:self.sheetPanel];
     self.scroll=[[UIScrollView alloc] initWithFrame:self.sheetPanel.bounds]; self.scroll.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.sheetPanel addSubview:self.scroll];
@@ -167,8 +172,8 @@ static NSString *PGateService(HAEntity *e) {
 }
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 - (HAPanelSlider *)slider:(NSString *)title y:(CGFloat)y width:(CGFloat)w min:(float)min max:(float)max suffix:(NSString *)suffix handler:(void (^)(float))handler {
-    PLabel(self.scroll,title,CGRectMake(20,y,w-110,26),17,[UIColor whiteColor],NSTextAlignmentLeft);
-    UILabel *value = PLabel(self.scroll,@"—",CGRectMake(w-100,y,80,26),18,[UIColor whiteColor],NSTextAlignmentRight);
+    PLabel(self.scroll,title,CGRectMake(20,y,w-110,26),17,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),NSTextAlignmentLeft);
+    UILabel *value = PLabel(self.scroll,@"—",CGRectMake(w-100,y,80,26),18,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),NSTextAlignmentRight);
     HAPanelSlider *slider = [[HAPanelSlider alloc] initWithFrame:CGRectMake(20,y+28,w-40,40)];
     slider.minimumValue = min; slider.maximumValue = max; slider.minimumTrackTintColor = PAmber();
     slider.handler = handler; slider.valueLabel = value; slider.suffix = suffix;
@@ -189,12 +194,12 @@ static NSString *PGateService(HAEntity *e) {
     CGFloat w = size.width, y = 12; NSString *eid = self.entityId;
     HAEntity *e = [[HAConnectionManager sharedManager] entityForId:eid];
     __weak typeof(self) weakSelf = self;
-    PLabel(self.scroll,PString(self.spec[@"title"]) ?: @"Свет",CGRectMake(20,y,w-120,40),24,[UIColor whiteColor],NSTextAlignmentLeft);
-    PButton(self.scroll,@"Готово",CGRectMake(w-98,y,78,40),[UIColor whiteColor],YES,^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; });
+    PLabel(self.scroll,PString(self.spec[@"title"]) ?: @"Свет",CGRectMake(20,y,w-120,40),24,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),NSTextAlignmentLeft);
+    PButton(self.scroll,@"Готово",CGRectMake(w-98,y,78,40),([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),YES,^{ [weakSelf dismissViewControllerAnimated:YES completion:nil]; });
     y += 54;
     BOOL mainSwitch=PFlag(self.spec,@"main_switch",PString(self.spec[@"nightlight_entity"]).length>0);
     BOOL detailPower=PFlag(self.spec,@"show_power_in_detail",!mainSwitch);
-    self.status = PLabel(self.scroll,@"",CGRectMake(20,y,w-(detailPower?100:40),38),18,[UIColor whiteColor],NSTextAlignmentLeft);
+    self.status = PLabel(self.scroll,@"",CGRectMake(20,y,w-(detailPower?100:40),38),18,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),NSTextAlignmentLeft);
     self.power=nil;
     if(detailPower){
         HAPanelSwitch *power=PSwitch(self.scroll,CGRectMake(w-80,y,60,38),e.isOn,[PLive(eid).domain isEqual:@"light"],^(BOOL on){
@@ -220,7 +225,7 @@ static NSString *PGateService(HAEntity *e) {
     }
     NSNumber *lo = [e minColorTempKelvin], *hi = [e maxColorTempKelvin];
     if ([e supportsColorTemp] && lo && hi && lo.floatValue > 0 && hi.floatValue > lo.floatValue && ![PNumber(self.spec[@"hide_temperature"]) boolValue]) {
-        PLabel(self.scroll,@"Цветовая температура",CGRectMake(20,y,w-40,25),18,[UIColor whiteColor],NSTextAlignmentLeft);
+        PLabel(self.scroll,@"Цветовая температура",CGRectMake(20,y,w-40,25),18,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),NSTextAlignmentLeft);
         NSArray *raw=PArray(self.spec[@"temperature_presets"]); if(raw.count!=4)raw=@[@"min",@4000,@5200,@"max"];
         NSArray *colors=@[@"#FFAD53",@"#FFD4A5",@"#F8F0DE",@"#DFEDFC"]; CGFloat cw=(w-40)/4;
         for(NSUInteger i=0;i<4;i++){
@@ -228,22 +233,22 @@ static NSString *PGateService(HAEntity *e) {
             NSNumber *kelvin=min?lo:(max?hi:num); CGFloat x=20+i*cw;
             NSString *label=min?@"МИН":(max?@"МАКС":[NSString stringWithFormat:@"%@ K",kelvin ?: @0]);
             BOOL valid=kelvin && kelvin.doubleValue>=lo.doubleValue && kelvin.doubleValue<=hi.doubleValue;
-            HAPanelButton *b=PButton(self.scroll,@"",CGRectMake(x+(cw-42)/2,y+30,42,42),[UIColor whiteColor],valid,^{
+            HAPanelButton *b=PButton(self.scroll,@"",CGRectMake(x+(cw-42)/2,y+30,42,42),([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),valid,^{
                 HAEntity *live=PLive(eid); if([live.domain isEqual:@"light"] && [live supportsColorTemp] && kelvin.doubleValue>=[live minColorTempKelvin].doubleValue && kelvin.doubleValue<=[live maxColorTempKelvin].doubleValue)PService(eid,@"turn_on",@{@"color_temp_kelvin":kelvin});
             });
-            b.backgroundColor=Color(colors[i],[UIColor whiteColor]);b.layer.cornerRadius=21;b.accessibilityLabel=label;b.tag=kelvin.integerValue;[self.temperatureButtons addObject:b];
-            PLabel(self.scroll,label,CGRectMake(x,y+76,cw,22),13,[UIColor whiteColor],NSTextAlignmentCenter);
+            b.backgroundColor=Color(colors[i],([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor));b.layer.cornerRadius=21;b.accessibilityLabel=label;b.tag=kelvin.integerValue;[self.temperatureButtons addObject:b];
+            PLabel(self.scroll,label,CGRectMake(x,y+76,cw,22),13,([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),NSTextAlignmentCenter);
         }
         y+=108;
     }
     if (e.effectList.count && ![PNumber(self.spec[@"hide_effects"]) boolValue]) {
-        self.effects = PButton(self.scroll,@"Режимы",CGRectMake(20,y,w-40,44),[UIColor whiteColor],YES,^{ [weakSelf selectEffect]; }); y += 54;
+        self.effects = PButton(self.scroll,@"Режимы",CGRectMake(20,y,w-40,44),([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),YES,^{ [weakSelf selectEffect]; }); y += 54;
     }
     NSArray *presets = PArray(self.spec[@"presets"]); NSUInteger n=0;
     for (id raw in presets) {
         if (++n > 10) break; NSDictionary *p = PDict(raw); NSString *name = PString(p[@"name"]);
         if (!name.length) continue;
-        PButton(self.scroll,name,CGRectMake(20,y,w-40,42),[UIColor whiteColor],YES,^{ [weakSelf applyPreset:p]; }); y += 48;
+        PButton(self.scroll,name,CGRectMake(20,y,w-40,42),([HATheme colorFromStringOrNil:@"$text"] ?: UIColor.whiteColor),YES,^{ [weakSelf applyPreset:p]; }); y += 48;
     }
     self.scroll.contentSize = CGSizeMake(w,y+12); [self refresh];
 }
@@ -339,8 +344,8 @@ static NSString *PGateService(HAEntity *e) {
         if (usable<=0 || total<=0) continue;
         for (NSDictionary *item in items) {
             CGFloat w=usable*PSize(item,@"weight",1,.25,8)/total;
-            UIView *v=[[UIView alloc] initWithFrame:CGRectMake(x,y,w,h)]; v.clipsToBounds=YES; v.layer.cornerRadius=PSize(item,@"corner_radius",8,0,20);
-            v.backgroundColor=PColor(item,@"background_color", [UIColor clearColor]); [self addSubview:v]; [self render:item in:v]; x+=w+gap;
+            UIView *v=[[UIView alloc] initWithFrame:CGRectMake(x,y,w,h)]; v.clipsToBounds=YES; v.layer.cornerRadius=PSize(item,@"corner_radius",[HATheme ipadSize:@"card_radius" fallback:8 min:0 max:36],0,36);
+            v.backgroundColor=[PColor(item,@"background_color", [UIColor clearColor]) colorWithAlphaComponent:PSize(item,@"opacity",PString(item[@"background_color"])?1:0,0,1)]; [self addSubview:v]; [self render:item in:v]; x+=w+gap;
         }
         y+=h+gap;
     }
@@ -390,11 +395,14 @@ static NSString *PGateService(HAEntity *e) {
             tap.backgroundColor=[UIColor clearColor];tap.accessibilityLabel=@"График подачи и обратки";
         }
         UILabel *targetLabel=PLabel(v,PFormat(target,(NSInteger)PSize(d,@"target_decimals",1,0,3),unit),CGRectMake(bw+2,by,MAX(0,w-2*bw-4),bh),vs,fg,NSTextAlignmentCenter);
-        targetLabel.backgroundColor=[[UIColor whiteColor] colorWithAlphaComponent:.06]; targetLabel.layer.cornerRadius=7; targetLabel.clipsToBounds=YES;
+        targetLabel.backgroundColor=PColor(d,@"value_background",[HATheme ipadPalette]?UIColor.clearColor:[[UIColor whiteColor] colorWithAlphaComponent:.06]); targetLabel.layer.cornerRadius=7; targetLabel.clipsToBounds=YES;
         NSNumber *step=PNumber(d[@"step"]);
         for (NSNumber *direction in @[@-1,@1]) {
             BOOL plus=direction.integerValue>0; NSNumber *next=[HAIPadTableConfig temperatureTargetForEntity:PLive(eid) direction:direction.integerValue step:step]; BOOL enabled=next && ![next isEqual:target];
             HAPanelButton *button=PButton(v,plus?@"+":@"−",CGRectMake(plus?w-bw:0,by,bw,bh),fg,enabled,^{ [weakSelf adjust:eid direction:direction.integerValue step:step view:weakV]; });
+            button.backgroundColor=PColor(d,@"button_color",button.backgroundColor);
+            [button setTitleColor:PColor(d,@"button_text_color",fg) forState:UIControlStateNormal];
+            button.layer.cornerRadius=PSize(d,@"button_radius",button.layer.cornerRadius,0,45);
             button.titleLabel.font=[UIFont systemFontOfSize:PSize(d,@"button_font_size",30,18,44) weight:UIFontWeightSemibold];
         }
     } else if ([kind isEqual:@"graph"]) {
@@ -417,7 +425,7 @@ static NSString *PGateService(HAEntity *e) {
         BOOL show=[HAIPadTableConfig progressIsActive:d operation:e];
         // Reserve actual vertical room for the enlarged font, not just a larger font property.
         CGFloat valueSize=MIN(vs,MAX(10,bodyHeight/1.2));
-        PStyledLabel(v,show?PFormat(n,0,@"%"):@"—",CGRectMake(w-pad-valueWidth,top,valueWidth,bodyHeight),valueSize,PColor(d,@"value_color",PColor(d,@"progress_color",PGreen())),NSTextAlignmentRight,d,@"value_font_weight");
+        PStyledLabel(v,show?PFormat(n,0,@"%"):@"",CGRectMake(w-pad-valueWidth,top,valueWidth,bodyHeight),valueSize,PColor(d,@"value_color",PColor(d,@"progress_color",PGreen())),NSTextAlignmentRight,d,@"value_font_weight");
         UIView *track=[[UIView alloc] initWithFrame:CGRectMake(pad,trackY,MAX(0,w-2*pad),trackHeight)]; track.layer.cornerRadius=trackHeight/2; track.clipsToBounds=YES; track.backgroundColor=PColor(d,@"progress_track_color",[[UIColor whiteColor] colorWithAlphaComponent:.12]); [v addSubview:track];
         if (show && n) { UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(0,0,track.bounds.size.width*n.doubleValue/100,trackHeight)]; bar.backgroundColor=PColor(d,@"progress_color",PGreen()); [track addSubview:bar]; }
     } else if ([kind isEqual:@"doors"]) {
@@ -446,7 +454,7 @@ static NSString *PGateService(HAEntity *e) {
         b.backgroundColor=[UIColor clearColor]; b.accessibilityLabel=title;
     } else if ([kind isEqual:@"light"]) {
         NSString *nightId=PString(d[@"nightlight_entity"]); BOOL combined=nightId.length>0;
-        CGFloat top=combined?MAX(44,h*.59):h;
+        CGFloat top=combined?MAX(44,h*PSize(d,@"main_fraction",.59,.4,.7)):h;
         BOOL mainSwitch=PFlag(d,@"main_switch",combined);
         CGFloat scale=PSize(d,@"main_switch_scale",.9,.65,1.2), nightScale=PSize(d,@"nightlight_switch_scale",.78,.65,1.2);
         CGFloat switchWidth=mainSwitch?MAX(48,52*scale+8):0;
@@ -470,13 +478,13 @@ static NSString *PGateService(HAEntity *e) {
                     weakSelf.dirty=YES; [weakSelf setNeedsLayout];
                 }else PService(eid,on?@"turn_on":@"turn_off",nil);
             });
-            PScaleSwitch(power,scale); power.accessibilityLabel=title;
+            PScaleSwitch(power,scale);power.onTintColor=PColor(d,@"switch_on_color",power.onTintColor); power.accessibilityLabel=title;
         }
         if(combined){
             UIView *line=[[UIView alloc] initWithFrame:CGRectMake(6,top,MAX(0,w-12),1)];line.backgroundColor=[fg colorWithAlphaComponent:.20];[v addSubview:line];
             HAEntity *night=[self entity:nightId]; HAEntity *live=PLive(nightId);
             CGFloat nh=MAX(0,h-top-1),nightWidth=MAX(49,52*nightScale+8);
-            PIcon(v,@"mdi:weather-night",CGRectMake(5,top+1,28,nh),night.isOn?PColor(d,@"nightlight_on_color",PAmber()):muted,22);
+            PIcon(v,PString(d[@"nightlight_icon"]) ?: @"mdi:weather-night",CGRectMake(5,top+1,28,nh),night.isOn?PColor(d,@"nightlight_on_color",PAmber()):muted,PSize(d,@"nightlight_icon_size",22,10,32));
             PLabel(v,PString(d[@"nightlight_label"]) ?: @"Ночник",CGRectMake(36,top+1,MAX(0,w-40-nightWidth),nh),PSize(d,@"nightlight_font_size",15,10,26),fg,NSTextAlignmentLeft);
             HAPanelSwitch *nightSwitch=PSwitch(v,CGRectMake(MAX(0,w-nightWidth),top+1,nightWidth,nh),night.isOn,live && PSwitchDomain(live),^(BOOL on){
                 HAEntity *now=PLive(nightId); if(!now || !PSwitchDomain(now) || now.isOn==on)return;

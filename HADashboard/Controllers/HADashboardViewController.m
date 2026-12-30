@@ -80,6 +80,9 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 @property (nonatomic, strong) UIScrollView *drawerScroll;
 @property (nonatomic, strong) UILabel *drawerTitle;
 @property (nonatomic, strong) UIButton *drawerSettings;
+@property (nonatomic, strong) UIButton *drawerAppearance;
+@property (nonatomic, assign) BOOL returnToMenu;
+@property (nonatomic, strong) NSTimer *paletteTimer;
 @property (nonatomic, strong) NSArray<UIButton *> *drawerRows;
 @property (nonatomic, copy) NSArray<NSDictionary *> *drawerDashboards;
 @property (nonatomic, strong) HAProximityWakeController *proximityWakeController;
@@ -167,6 +170,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     self.drawerEdgePan.maximumNumberOfTouches=1;
     self.drawerEdgePan.delegate = self;
     [self.view addGestureRecognizer:self.drawerEdgePan];
+    [self.navigationController.interactivePopGestureRecognizer requireGestureRecognizerToFail:self.drawerEdgePan];
 
     // Bottom sheet delegate for entity detail modals (iOS 9-14)
     self.bottomSheetDelegate = [[HABottomSheetTransitioningDelegate alloc] init];
@@ -201,8 +205,9 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
     // A horizontal swipe moves between actual Lovelace views, even in kiosk mode.
     self.viewPagingPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleViewPaging:)];
     self.viewPagingPan.maximumNumberOfTouches = 1;
+    self.view.accessibilityIdentifier=@"ipad-dashboard-root";
     self.viewPagingPan.delegate = self;
-    [self.collectionView addGestureRecognizer:self.viewPagingPan];
+    [self.view addGestureRecognizer:self.viewPagingPan];
     [self.collectionView.panGestureRecognizer requireGestureRecognizerToFail:self.viewPagingPan];
     [self.viewPagingPan requireGestureRecognizerToFail:self.drawerEdgePan];
     [self.collectionView.panGestureRecognizer requireGestureRecognizerToFail:self.drawerEdgePan];
@@ -236,6 +241,9 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self.paletteTimer invalidate];
+    self.paletteTimer=[NSTimer scheduledTimerWithTimeInterval:10 target:self selector:@selector(checkAppearance:) userInfo:nil repeats:YES];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(checkAppearance:) name:UIApplicationDidBecomeActiveNotification object:nil];
 
     // Re-apply theme when returning from Settings (or any pushed VC)
     // to pick up gradient background and cell opacity changes that
@@ -331,6 +339,8 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self checkAppearance:nil];
+    if(self.returnToMenu){self.returnToMenu=NO;[self openDrawer];}
     // viewWillAppear may fire before the view is in a window on iOS 9 (self.view.window is nil).
     // Start the proximity wake controller now if it wasn't started there.
     if (!self.proximityWakeController
@@ -343,6 +353,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [self.paletteTimer invalidate];self.paletteTimer=nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self closeDrawer];
     [self.proximityWakeController stop];
@@ -1390,6 +1401,7 @@ static inline NSString *HANormalizeState(id val) {
 }
 
 - (void)rebuildDashboard {
+    if(self.lovelaceDashboard && [self syncIPadPalette])[self applyTheme];
     if (!self.statesLoaded) {
         // The entity store may already have cached entities from loadCachedStateIfAvailable
         // even though statesLoaded is NO (set only by the REST fetchAllStates completion).
@@ -1959,7 +1971,18 @@ static inline NSString *HANormalizeState(id val) {
     HASettingsViewController *settings = [[HASettingsViewController alloc] init];
     [self closeDrawer];
     [self.navigationController setNavigationBarHidden:NO animated:NO];
+    UIScreenEdgePanGestureRecognizer *edge=[[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(settingsEdge:)];
+    edge.edges=UIRectEdgeLeft;edge.maximumNumberOfTouches=1;
+    [settings.view addGestureRecognizer:edge];
+    [self.navigationController.interactivePopGestureRecognizer requireGestureRecognizerToFail:edge];
     [self.navigationController pushViewController:settings animated:YES];
+}
+- (void)settingsEdge:(UIScreenEdgePanGestureRecognizer *)edge {
+    if(edge.state!=UIGestureRecognizerStateEnded || self.navigationController.topViewController.view!=edge.view)return;
+    CGPoint p=[edge translationInView:edge.view];
+    if(p.x<[self drawerNumber:@"edge_swipe_distance" fallback:32 min:20 max:100] || p.x<fabs(p.y)*1.15)return;
+    self.returnToMenu=YES;
+    [self.navigationController popViewControllerAnimated:YES];
 }
 
 #pragma mark - Title Dashboard Switcher
@@ -1984,6 +2007,54 @@ static inline NSString *HANormalizeState(id val) {
     [self openDrawer];
 }
 
+#pragma mark - iPad appearance
+- (NSDictionary *)ipadThemes {
+    id t=self.lovelaceDashboard.ipadAppearance[@"themes"];
+    return [t isKindOfClass:NSDictionary.class]?t:@{};
+}
+- (NSString *)appearanceKey {
+    return [@"ha.ipad.appearance." stringByAppendingString:[[HAAuthManager sharedManager] selectedDashboardPath] ?: @"default"];
+}
+- (NSString *)appearanceMode {
+    NSString *mode=[NSUserDefaults.standardUserDefaults stringForKey:[self appearanceKey]];
+    if(!mode)mode=self.lovelaceDashboard.ipadAppearance[@"mode"];
+    return [mode isKindOfClass:NSString.class] && [[self ipadThemes][mode] isKindOfClass:NSDictionary.class]?mode:@"auto";
+}
+- (BOOL)syncIPadPalette {
+    NSString *name=[HATheme ipadThemeForConfig:self.lovelaceDashboard.ipadAppearance mode:[self appearanceMode] date:NSDate.date];
+    if(![HATheme useIPadPalette:name?[self ipadThemes][name]:nil])return NO;
+    [HATheme applyInterfaceStyle];
+    return YES;
+}
+- (void)checkAppearance:(id)sender {
+    if(self.presentedViewController || self.drawerOverlay || !self.lovelaceDashboard || ![self syncIPadPalette])return;
+    [self applyTheme];
+    if([self.dashboardConfig.sections.firstObject.customProperties[@"ipadTable"][@"vacuum_page"] boolValue]){
+        for(NSIndexPath *ip in self.collectionView.indexPathsForVisibleItems){
+            HAIPadTableCell *cell=(HAIPadTableCell *)[self.collectionView cellForItemAtIndexPath:ip];
+            if([cell isKindOfClass:HAIPadTableCell.class])
+                [cell configureWithSection:[self itemAtIndexPath:ip].entitiesSection ?: [self sectionAtIndex:ip.section] entities:[[HAConnectionManager sharedManager] allEntities]];
+        }
+    }else [self.collectionView reloadData];
+}
+- (void)chooseAppearance {
+    [self closeDrawer];
+    NSDictionary *themes=[self ipadThemes];
+    NSMutableOrderedSet *keys=[NSMutableOrderedSet orderedSetWithArray:@[@"graphite",@"midnight",@"linen"]];
+    [keys addObjectsFromArray:[themes.allKeys sortedArrayUsingSelector:@selector(compare:)]];
+    NSMutableArray *ids=[NSMutableArray arrayWithObject:@"auto"],*labels=[NSMutableArray arrayWithObject:@"Автоматически"];
+    for(NSString *key in keys){
+        NSDictionary *spec=themes[key];if(![spec isKindOfClass:NSDictionary.class] || [key isEqual:@"auto"])continue;
+        NSString *name=[spec[@"name"] isKindOfClass:NSString.class]?spec[@"name"]:key;
+        [ids addObject:key];[labels addObject:[labels containsObject:name]?[NSString stringWithFormat:@"%@ (%@)",name,key]:name];
+    }
+    __weak typeof(self) weak=self;
+    [HAIPadDetails chooseFrom:self.view title:@"Оформление" choices:labels icons:@[] selected:[ids indexOfObject:[self appearanceMode]] appearance:@{@"choice_selected_color":@"$selection",@"choice_selected_text_color":@"$accent",@"choice_row_height":@56} action:^(NSString *name){
+        HADashboardViewController *vc=weak;NSUInteger i=[labels indexOfObject:name];if(!vc || i>=ids.count)return;
+        [NSUserDefaults.standardUserDefaults setObject:ids[i] forKey:[vc appearanceKey]];
+        [vc checkAppearance:nil];
+    }];
+}
 #pragma mark - Side drawer
 
 - (NSDictionary *)drawerConfig {
@@ -2030,10 +2101,27 @@ static inline NSString *HANormalizeState(id val) {
     self.drawerTitle.frame=CGRectMake(18,top,MAX(0,w-36),60);
     self.drawerSettings.frame=CGRectMake(12,MAX(top+60,h-bottom-rowHeight),MAX(0,w-24),rowHeight);
     CGFloat y=top+66;
-    self.drawerScroll.frame=CGRectMake(0,y,w,MAX(0,CGRectGetMinY(self.drawerSettings.frame)-y-6));
+    CGFloat bottomY=CGRectGetMinY(self.drawerSettings.frame);
+    if(self.drawerAppearance){bottomY-=rowHeight+4;self.drawerAppearance.frame=CGRectMake(12,bottomY,MAX(0,w-24),rowHeight);}
+    self.drawerScroll.frame=CGRectMake(0,y,w,MAX(0,bottomY-y-6));
     CGFloat yy=0;
     for(UIButton *row in self.drawerRows){row.frame=CGRectMake(12,yy,MAX(0,w-24),rowHeight);yy+=rowHeight+5;}
     self.drawerScroll.contentSize=CGSizeMake(w,yy);
+}
+- (NSArray *)visiblePageIndices {
+    NSMutableArray *pages=[NSMutableArray array];
+    NSArray *order=[[self drawerConfig][@"view_order"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"view_order"]:@[];
+    NSArray *hidden=[[self drawerConfig][@"hidden_views"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"hidden_views"]:@[];
+    NSMutableOrderedSet *indices=[NSMutableOrderedSet orderedSet];
+    for(id path in order)for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++)if([self.lovelaceDashboard.views[i].path isEqual:path])[indices addObject:@(i)];
+    for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++)[indices addObject:@(i)];
+    for(NSNumber *index in indices){
+        NSUInteger i=index.unsignedIntegerValue;
+        HALovelaceView *v=self.lovelaceDashboard.views[i];
+        if([hidden containsObject:v.path ?: @""] || [hidden containsObject:v.title ?: @""])continue;
+        [pages addObject:index];
+    }
+    return pages;
 }
 - (void)openDrawer {
     if(self.drawerOverlay || !self.view.window || self.presentedViewController || self.navigationController.topViewController!=self)return;
@@ -2049,15 +2137,9 @@ static inline NSString *HANormalizeState(id val) {
     self.drawerTitle=[UILabel new];self.drawerTitle.text=[self drawerText:@"title" fallback:self.lovelaceDashboard.title ?: @"Home"];self.drawerTitle.textColor=[self drawerColor:@"text_color" fallback:[UIColor whiteColor]];self.drawerTitle.font=[UIFont boldSystemFontOfSize:[self drawerNumber:@"title_font_size" fallback:24 min:16 max:34]];self.drawerTitle.adjustsFontSizeToFitWidth=YES;self.drawerTitle.minimumScaleFactor=.65;[self.drawerPanel addSubview:self.drawerTitle];
     self.drawerScroll=[UIScrollView new];self.drawerScroll.alwaysBounceVertical=NO;[self.drawerPanel addSubview:self.drawerScroll];
     NSMutableArray *rows=[NSMutableArray array];
-    NSArray *order=[[self drawerConfig][@"view_order"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"view_order"]:@[];
-    NSArray *hidden=[[self drawerConfig][@"hidden_views"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"hidden_views"]:@[];
-    NSMutableOrderedSet *indices=[NSMutableOrderedSet orderedSet];
-    for(id path in order)for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++)if([self.lovelaceDashboard.views[i].path isEqual:path])[indices addObject:@(i)];
-    for(NSUInteger i=0;i<self.lovelaceDashboard.views.count;i++)[indices addObject:@(i)];
-    for(NSNumber *index in indices){
+    for(NSNumber *index in [self visiblePageIndices]){
         NSUInteger i=index.unsignedIntegerValue;
         HALovelaceView *v=self.lovelaceDashboard.views[i];
-        if([hidden containsObject:v.path ?: @""] || [hidden containsObject:v.title ?: @""])continue;
         UIButton *row=[self drawerButton:v.title ?: @"—" icon:[v.icon isKindOfClass:[NSString class]]?v.icon:@"mdi:view-dashboard" selected:i==self.selectedViewIndex action:@selector(drawerViewSelected:)];
         row.tag=(NSInteger)i;[self.drawerScroll addSubview:row];[rows addObject:row];
     }
@@ -2077,12 +2159,16 @@ static inline NSString *HANormalizeState(id val) {
     }
     self.drawerRows=rows; self.drawerDashboards=dashboards;
     self.drawerSettings=[self drawerButton:[self drawerText:@"settings_title" fallback:HALocalizedString(@"settings.nav_title", @"Navigation bar title for the Settings screen.")] icon:@"mdi:cog" selected:NO action:@selector(settingsTapped)];
+    if([self ipadThemes].count){
+        self.drawerAppearance=[self drawerButton:[self drawerText:@"appearance_title" fallback:@"Оформление"] icon:@"mdi:palette" selected:NO action:@selector(chooseAppearance)];
+        [self.drawerPanel addSubview:self.drawerAppearance];
+    }
     [self.drawerPanel addSubview:self.drawerSettings];
     [host addSubview:overlay];[self layoutDrawer];self.drawerPanel.transform=CGAffineTransformMakeTranslation(-self.drawerPanel.bounds.size.width,0);backdrop.alpha=0;
     [UIView animateWithDuration:.20 animations:^{self.drawerPanel.transform=CGAffineTransformIdentity;backdrop.alpha=1;}];
 }
 - (void)closeDrawer {
-    [self.drawerOverlay removeFromSuperview];self.drawerOverlay=nil;self.drawerPanel=nil;self.drawerTitle=nil;self.drawerScroll=nil;self.drawerSettings=nil;self.drawerRows=nil;self.drawerDashboards=nil;
+    [self.drawerOverlay removeFromSuperview];self.drawerOverlay=nil;self.drawerPanel=nil;self.drawerTitle=nil;self.drawerScroll=nil;self.drawerSettings=nil;self.drawerAppearance=nil;self.drawerRows=nil;self.drawerDashboards=nil;
 }
 - (void)drawerViewSelected:(UIButton *)sender {
     NSUInteger i=(NSUInteger)sender.tag;[self closeDrawer];[self selectDashboardViewAtIndex:i];
@@ -2096,7 +2182,7 @@ static inline NSString *HANormalizeState(id val) {
 - (void)handleDrawerEdge:(UIScreenEdgePanGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateEnded)return;
     CGPoint delta=[gesture translationInView:self.view];
-    if(delta.x>35 && delta.x>fabs(delta.y)*1.2)[self openDrawer];
+    if(delta.x>[self drawerNumber:@"edge_swipe_distance" fallback:32 min:20 max:100] && delta.x>fabs(delta.y)*1.2)[self openDrawer];
 }
 
 - (void)switchToDashboard:(NSString *)urlPath title:(NSString *)title {
@@ -2161,24 +2247,27 @@ static inline NSString *HANormalizeState(id val) {
 }
 - (void)handleViewPaging:(UIPanGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateEnded || self.drawerOverlay || self.presentedViewController) return;
-    CGPoint delta = [gesture translationInView:self.collectionView];
-    if (fabs(delta.x) < 60 || fabs(delta.x) < fabs(delta.y) * 1.5) return;
-    NSInteger next = (NSInteger)self.selectedViewIndex + (delta.x < 0 ? 1 : -1);
-    NSArray *hidden=[[self drawerConfig][@"hidden_views"] isKindOfClass:[NSArray class]]?[self drawerConfig][@"hidden_views"]:@[];
-    while(next>=0 && next<(NSInteger)self.lovelaceDashboard.views.count){
-        HALovelaceView *v=self.lovelaceDashboard.views[(NSUInteger)next];
-        if(![hidden containsObject:v.path ?: @""] && ![hidden containsObject:v.title ?: @""]){[self selectDashboardViewAtIndex:(NSUInteger)next];break;}
-        next+=(delta.x<0?1:-1);
-    }
+    CGPoint delta = [gesture translationInView:self.view];
+    if (fabs(delta.x) < [self drawerNumber:@"page_swipe_distance" fallback:48 min:30 max:150] || fabs(delta.x) < fabs(delta.y) * 1.5) return;
+    NSArray *pages=[self visiblePageIndices];
+    NSUInteger pos=[pages indexOfObject:@(self.selectedViewIndex)];
+    if(pos==NSNotFound)return;
+    NSInteger next=(NSInteger)pos+(delta.x<0?1:-1);
+    if(next>=0 && next<(NSInteger)pages.count)[self selectDashboardViewAtIndex:[pages[(NSUInteger)next] unsignedIntegerValue]];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer != self.viewPagingPan && gestureRecognizer != self.doubleTapGesture && gestureRecognizer != self.drawerEdgePan && gestureRecognizer != self.longPressGesture) return YES;
     if(self.drawerOverlay)return NO;
+    if(gestureRecognizer==self.drawerEdgePan)return YES;
     for (UIView *view = touch.view; view && view != self.collectionView && view != self.view; view = view.superview) {
         // Buttons and chart tap zones can safely cancel their tap on a horizontal
         // pan; switches, sliders, text inputs and nested scrolling views cannot.
-        if (gestureRecognizer != self.drawerEdgePan && [view.accessibilityIdentifier isEqual:@"ipad-vacuum-zone-map"]) return NO;
-        if (gestureRecognizer == self.drawerEdgePan && [view.accessibilityIdentifier isEqual:@"ipad-vacuum-map-scroll"]) return YES;
+        if ([view.accessibilityIdentifier isEqual:@"ipad-vacuum-zone-map"]) return NO;
+        if(gestureRecognizer==self.viewPagingPan && [view isKindOfClass:UIScrollView.class]){
+            UIScrollView *scroll=(UIScrollView *)view;
+            if([view.accessibilityIdentifier isEqual:@"ipad-vacuum-map-scroll"])return NO;
+            if(scroll.contentSize.width<=scroll.bounds.size.width+1)continue;
+        }
         if ([view isKindOfClass:[UISwitch class]] || [view isKindOfClass:[UISlider class]] ||
             [view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UISegmentedControl class]] ||
             [view isKindOfClass:[UIScrollView class]]) return NO;
@@ -2306,6 +2395,12 @@ static inline NSString *HANormalizeState(id val) {
 #pragma mark - Visibility-Based Loading
 
 - (void)applyBlurBackgroundToCell:(UICollectionViewCell *)cell {
+    if([HATheme ipadPalette]){
+        cell.backgroundView=nil;
+        if(![cell isKindOfClass:HAIPadTableCell.class] && cell.contentView.layer.cornerRadius>0)
+            cell.contentView.layer.cornerRadius=[HATheme ipadSize:@"card_radius" fallback:15 min:0 max:36];
+        return;
+    }
     BOOL isCard = (cell.contentView.layer.cornerRadius > 0);
     if (!isCard) {
         if (cell.backgroundView) cell.backgroundView = nil;
@@ -2695,12 +2790,12 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (gestureRecognizer == self.drawerEdgePan) {
-        CGPoint velocity=[self.drawerEdgePan velocityInView:self.view];
-        return !self.drawerOverlay && !self.presentedViewController && velocity.x>0 && velocity.x>fabs(velocity.y)*1.2;
+        return !self.drawerOverlay && !self.presentedViewController;
     }
     if (gestureRecognizer == self.viewPagingPan) {
         if (self.drawerOverlay || self.presentedViewController || self.lovelaceDashboard.views.count < 2) return NO;
-        CGPoint velocity = [self.viewPagingPan velocityInView:self.collectionView];
+        CGPoint velocity = [self.viewPagingPan velocityInView:self.view];
+        if(fabs(velocity.x)+fabs(velocity.y)<1)velocity=[self.viewPagingPan translationInView:self.view];
         return fabs(velocity.x) > fabs(velocity.y) * 1.5;
     }
     if (gestureRecognizer != self.doubleTapGesture) return YES;

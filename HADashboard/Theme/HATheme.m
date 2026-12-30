@@ -2,6 +2,7 @@
 #import "HASunBasedTheme.h"
 #import "HASoftwareBlur.h"
 #include <dlfcn.h>
+#include <math.h>
 #include <TargetConditionals.h>
 
 NSString *const HAThemeDidChangeNotification = @"HAThemeDidChangeNotification";
@@ -16,7 +17,48 @@ static NSString *const kForceSunEntityKey  = @"ha_force_sun_entity";
 static NSString *const kDeveloperModeKey   = @"HADeveloperModeEnabled";
 static NSString *const kBlurDisabledKey    = @"HABlurDisabled";
 
+static NSDictionary *ipadColors;
+
 @implementation HATheme
+
++ (NSDictionary *)ipadPalette { return ipadColors; }
++ (BOOL)useIPadPalette:(NSDictionary *)palette {
+    if(![palette isKindOfClass:NSDictionary.class] || !palette.count)palette=nil;
+    if(ipadColors==palette || [ipadColors isEqual:palette])return NO;
+    ipadColors=[palette copy];
+    return YES;
+}
++ (CGFloat)ipadSize:(NSString *)key fallback:(CGFloat)value min:(CGFloat)lo max:(CGFloat)hi {
+    id n=ipadColors[key];
+    return [n isKindOfClass:NSNumber.class] && isfinite([n doubleValue])?MAX(lo,MIN(hi,[n doubleValue])):value;
+}
++ (NSString *)ipadThemeForConfig:(NSDictionary *)config mode:(NSString *)mode date:(NSDate *)date {
+    NSDictionary *themes=config[@"themes"];
+    if(![themes isKindOfClass:NSDictionary.class])return nil;
+    if(mode.length && ![mode isEqual:@"auto"] && [themes[mode] isKindOfClass:NSDictionary.class])return mode;
+    NSCalendar *cal=[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    NSString *zone=[config[@"time_zone"] isKindOfClass:NSString.class]?config[@"time_zone"]:@"";
+    cal.timeZone=[NSTimeZone timeZoneWithName:zone] ?: NSTimeZone.localTimeZone;
+    NSDateComponents *c=[cal components:NSCalendarUnitHour|NSCalendarUnitMinute fromDate:date];
+    NSInteger now=c.hour*60+c.minute,best=-1441;
+    NSString *result=nil;
+    NSArray *rows=config[@"schedule"];
+    if([rows isKindOfClass:NSArray.class])for(NSDictionary *row in rows){
+        if(![row isKindOfClass:NSDictionary.class])continue;
+        NSString *name=row[@"theme"],*start=row[@"from"];
+        if(![name isKindOfClass:NSString.class] || ![themes[name] isKindOfClass:NSDictionary.class] || ![start isKindOfClass:NSString.class])continue;
+        if(start.length!=5 || [start rangeOfString:@"^([01][0-9]|2[0-3]):[0-5][0-9]$" options:NSRegularExpressionSearch].location==NSNotFound)continue;
+        NSInteger minute=[start substringToIndex:2].integerValue*60+[start substringFromIndex:3].integerValue;
+        if(minute>now)minute-=1440;
+        if(minute>=best){result=name;best=minute;}
+    }
+    if(result)return result;
+    if([themes[@"graphite"] isKindOfClass:NSDictionary.class])return @"graphite";
+    for(NSString *key in [themes.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        if([themes[key] isKindOfClass:NSDictionary.class])return key;
+    return nil;
+}
+
 
 #pragma mark - Theme Mode
 
@@ -74,6 +116,7 @@ static NSString *const kBlurDisabledKey    = @"HABlurDisabled";
 #pragma mark - Gradient Enabled
 
 + (BOOL)isGradientEnabled {
+    if(ipadColors)return NO;
     return [[NSUserDefaults standardUserDefaults] boolForKey:kGradientEnabledKey];
 }
 
@@ -295,6 +338,7 @@ static UIImage *_blurredGradientCache = nil;
         if (!window) return;
 
         HAThemeMode mode = [self currentMode];
+        if(ipadColors)mode=[self effectiveDarkMode]?HAThemeModeDark:HAThemeModeLight;
         switch (mode) {
             case HAThemeModeLight:
                 window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
@@ -324,6 +368,7 @@ static UIImage *_blurredGradientCache = nil;
 }
 
 + (BOOL)effectiveDarkMode {
+    if(ipadColors)return ![ipadColors[@"dark"] isEqual:@NO];
     HAThemeMode mode = [self currentMode];
     if (mode == HAThemeModeDark) return YES;
     if (mode == HAThemeModeLight) return NO;
@@ -358,6 +403,11 @@ static UIImage *_blurredGradientCache = nil;
 }
 
 + (UIColor *)colorFromStringOrNil:(NSString *)colorString {
+    if([colorString isKindOfClass:NSString.class] && [colorString hasPrefix:@"$"]){
+        NSString *token=ipadColors[[colorString substringFromIndex:1]];
+        if(![token isKindOfClass:NSString.class] || ![token hasPrefix:@"#"])return nil;
+        colorString=token;
+    }
     if (![colorString isKindOfClass:[NSString class]]) return nil;
     NSString *hex = [colorString stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"# "]];
     NSCharacterSet *nonHex = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
@@ -372,6 +422,11 @@ static UIImage *_blurredGradientCache = nil;
 }
 
 + (UIColor *)colorFromString:(NSString *)colorString {
+    if([colorString isKindOfClass:NSString.class] && [colorString hasPrefix:@"$"]){
+        NSString *token=ipadColors[[colorString substringFromIndex:1]];
+        if(![token isKindOfClass:NSString.class] || ![token hasPrefix:@"#"])return nil;
+        colorString=token;
+    }
     if (!colorString || ![colorString isKindOfClass:[NSString class]]) return nil;
     NSString *lower = [colorString lowercaseString];
 
@@ -452,11 +507,13 @@ static UIImage *_blurredGradientCache = nil;
 #pragma mark - Backgrounds
 
 + (UIColor *)backgroundColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$background"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithWhite:0.95 alpha:1.0]
                            dark:[UIColor colorWithRed:0.07 green:0.07 blue:0.09 alpha:1.0]];
 }
 
 + (UIColor *)cellBackgroundColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$card"];if(custom)return custom;
     // Cells always use UIVisualEffectView blur as backgroundView,
     // so the contentView background is clear (content renders over the blur).
     return [UIColor clearColor];
@@ -473,6 +530,7 @@ static UIImage *_blurredGradientCache = nil;
 }
 
 + (UIColor *)cellBorderColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$divider"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithWhite:0.88 alpha:1.0]
                            dark:[UIColor clearColor]];
 }
@@ -480,16 +538,19 @@ static UIImage *_blurredGradientCache = nil;
 #pragma mark - Text
 
 + (UIColor *)primaryTextColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$text"];if(custom)return custom;
     return [self colorWithLight:[UIColor darkTextColor]
                            dark:[UIColor colorWithWhite:0.93 alpha:1.0]];
 }
 
 + (UIColor *)secondaryTextColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$secondary"];if(custom)return custom;
     return [self colorWithLight:[UIColor grayColor]
                            dark:[UIColor colorWithWhite:0.6 alpha:1.0]];
 }
 
 + (UIColor *)tertiaryTextColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$secondary"];if(custom)return custom;
     return [self colorWithLight:[UIColor lightGrayColor]
                            dark:[UIColor colorWithWhite:0.4 alpha:1.0]];
 }
@@ -497,11 +558,13 @@ static UIImage *_blurredGradientCache = nil;
 #pragma mark - Semantic
 
 + (UIColor *)accentColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$accent"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithRed:0.0 green:0.48 blue:1.0 alpha:1.0]
                            dark:[UIColor colorWithRed:0.35 green:0.6 blue:1.0 alpha:1.0]];
 }
 
 + (UIColor *)switchTintColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$switch_on"];if(custom)return custom;
     if (![self isGradientEnabled]) {
         return [self accentColor];
     }
@@ -522,16 +585,19 @@ static UIImage *_blurredGradientCache = nil;
 }
 
 + (UIColor *)destructiveColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$error"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithRed:0.85 green:0.2 blue:0.2 alpha:1.0]
                            dark:[UIColor colorWithRed:1.0 green:0.35 blue:0.35 alpha:1.0]];
 }
 
 + (UIColor *)successColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$success"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithRed:0.2 green:0.7 blue:0.2 alpha:1.0]
                            dark:[UIColor colorWithRed:0.3 green:0.85 blue:0.3 alpha:1.0]];
 }
 
 + (UIColor *)warningColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$warning"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithRed:0.9 green:0.6 blue:0.0 alpha:1.0]
                            dark:[UIColor colorWithRed:1.0 green:0.75 blue:0.2 alpha:1.0]];
 }
@@ -544,11 +610,13 @@ static UIImage *_blurredGradientCache = nil;
 }
 
 + (UIColor *)heatTintColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$hot"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithRed:1.0 green:0.95 blue:0.9 alpha:1.0]
                            dark:[UIColor colorWithRed:0.22 green:0.15 blue:0.1 alpha:1.0]];
 }
 
 + (UIColor *)coolTintColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$cold"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithRed:0.9 green:0.95 blue:1.0 alpha:1.0]
                            dark:[UIColor colorWithRed:0.1 green:0.15 blue:0.22 alpha:1.0]];
 }
@@ -561,16 +629,19 @@ static UIImage *_blurredGradientCache = nil;
 #pragma mark - Controls
 
 + (UIColor *)buttonBackgroundColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$control"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithWhite:0.92 alpha:1.0]
                            dark:[UIColor colorWithWhite:0.25 alpha:1.0]];
 }
 
 + (UIColor *)controlBackgroundColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$control"];if(custom)return custom;
     return [self colorWithLight:[UIColor whiteColor]
                            dark:[UIColor colorWithRed:0.18 green:0.19 blue:0.22 alpha:1.0]];
 }
 
 + (UIColor *)controlBorderColor {
+    UIColor *custom=[self colorFromStringOrNil:@"$divider"];if(custom)return custom;
     return [self colorWithLight:[UIColor colorWithWhite:0.8 alpha:1.0]
                            dark:[UIColor colorWithWhite:0.3 alpha:1.0]];
 }

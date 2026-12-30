@@ -513,6 +513,8 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
 
 @property (nonatomic, strong) NSLayoutConstraint *stackTopConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *stackLeadingConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *stackCenter369;
+@property (nonatomic, strong) NSLayoutConstraint *stackLeft369;
 @property (nonatomic, strong) NSLayoutConstraint *stackWidthConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *timeRowHeightConstraint;
 @property (nonatomic, strong) NSLayoutConstraint *secondsLeadingConstraint;
@@ -642,6 +644,8 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
 
     UIView *cv = self.contentView;
     self.stackTopConstraint = [self.mainStack.topAnchor constraintGreaterThanOrEqualToAnchor:cv.topAnchor];
+    self.stackCenter369=[self.mainStack.centerXAnchor constraintEqualToAnchor:cv.centerXAnchor];
+    self.stackLeft369=[self.mainStack.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor constant:18];
     self.stackLeadingConstraint = [self.mainStack.leadingAnchor constraintGreaterThanOrEqualToAnchor:cv.leadingAnchor];
     self.stackWidthConstraint = [self.mainStack.widthAnchor constraintLessThanOrEqualToAnchor:cv.widthAnchor];
     NSLayoutConstraint *titleWidth = [self.titleLabel.widthAnchor constraintLessThanOrEqualToAnchor:self.mainStack.widthAnchor];
@@ -665,7 +669,7 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     self.analogSizeConstraint.priority = UILayoutPriorityDefaultLow - 1;
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.mainStack.centerXAnchor constraintEqualToAnchor:cv.centerXAnchor],
+        self.stackCenter369,
         [self.mainStack.centerYAnchor constraintEqualToAnchor:cv.centerYAnchor],
         self.stackTopConstraint, self.stackLeadingConstraint, self.stackWidthConstraint, titleWidth,
         rowHug, self.timeRowHeightConstraint,
@@ -703,6 +707,12 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     self.analog = [props[@"clock_style"] isKindOfClass:[NSString class]] && [props[@"clock_style"] isEqualToString:@"analog"];
     self.clockSize = HAClockSizeFromValue(props[@"clock_size"]);
     self.clockAppearance = props;
+    BOOL leading=[props[@"alignment"] isEqual:@"left"] && !self.analog;
+    self.stackCenter369.active=NO;self.stackLeft369.active=NO;
+    self.digitalStack.alignment=leading?UIStackViewAlignmentLeading:UIStackViewAlignmentCenter;
+    self.mainStack.alignment=self.digitalStack.alignment;
+    self.dateLabel.textAlignment=leading?NSTextAlignmentLeft:NSTextAlignmentCenter;
+    if(leading)self.stackLeft369.active=YES;else self.stackCenter369.active=YES;
     self.customTimeSize = [props[@"clock_font_size"] isKindOfClass:[NSNumber class]] ? MAX(20, MIN(110, [props[@"clock_font_size"] doubleValue])) : 0;
     self.customDateSize = [props[@"date_font_size"] isKindOfClass:[NSNumber class]] ? MAX(9, MIN(36, [props[@"date_font_size"] doubleValue])) : 0;
     self.showSeconds = [props[@"show_seconds"] respondsToSelector:@selector(boolValue)] && [props[@"show_seconds"] boolValue];
@@ -765,6 +775,7 @@ static NSString *HAClockRomanNumeral(NSInteger number) {
     HAClockSize size = self.clockSize;
     self.stackTopConstraint.constant = HAClockVerticalPadding(size);
     self.stackLeadingConstraint.constant = HAClockHorizontalPadding(size);
+    self.stackLeft369.constant=MAX(18,HAClockHorizontalPadding(size));
     self.stackWidthConstraint.constant = -2.0 * HAClockHorizontalPadding(size);
     self.mainStack.spacing = HAClockRowGap(size);
     self.titleLabel.font = HAClockTitleFont(size);

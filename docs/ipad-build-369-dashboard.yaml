@@ -1,0 +1,893 @@
+title: iPad — Дом
+appearance:
+  mode: auto
+  time_zone: Europe/Moscow
+  schedule:
+    - from: '07:00'
+      theme: linen
+    - from: '18:00'
+      theme: graphite
+    - from: '23:00'
+      theme: midnight
+  themes:
+    graphite:
+      name: Графит
+      dark: true
+      background: '#101415'
+      card: '#1D2325'
+      text: '#F2F5F4'
+      secondary: '#AFBABC'
+      accent: '#85DEBF'
+      control: '#2D383A'
+      divider: '#353E40'
+      switch_on: '#6BCFA9'
+      switch_off: '#495356'
+      hot: '#EFA889'
+      cold: '#92BFE6'
+      selection: '#203F38'
+      on_accent: '#10231D'
+      error: '#FF8484'
+      warning: '#F3BE76'
+      success: '#85DEBF'
+      card_radius: 15
+      button_radius: 12
+      dialog_radius: 16
+      dim_opacity: 0.55
+    midnight:
+      name: Полночь
+      dark: true
+      background: '#0C1323'
+      card: '#172237'
+      text: '#F1F5FF'
+      secondary: '#ABBCD7'
+      accent: '#9FBFFF'
+      control: '#273959'
+      divider: '#304059'
+      switch_on: '#84AFFF'
+      switch_off: '#455571'
+      hot: '#F3AC8F'
+      cold: '#88D3ED'
+      selection: '#304666'
+      on_accent: '#10192C'
+      error: '#FF9494'
+      warning: '#F5C478'
+      success: '#85DEBF'
+      card_radius: 15
+      button_radius: 12
+      dialog_radius: 16
+      dim_opacity: 0.55
+    linen:
+      name: Лён
+      dark: false
+      background: '#EAE9E3'
+      card: '#FCFBF7'
+      text: '#262F2E'
+      secondary: '#5C6764'
+      accent: '#256955'
+      control: '#E9EEE9'
+      divider: '#DEDFD9'
+      switch_on: '#307C64'
+      switch_off: '#B9BFBA'
+      hot: '#AC502C'
+      cold: '#2D6C95'
+      selection: '#D9E9DF'
+      on_accent: '#FFFFFF'
+      error: '#B52B35'
+      warning: '#965812'
+      success: '#256955'
+      card_radius: 15
+      button_radius: 12
+      dialog_radius: 16
+      dim_opacity: 0.55
+ipad_menu:
+  title: Мой дом
+  width: 300
+  row_height: 56
+  font_size: 19
+  title_font_size: 24
+  settings_title: Настройки
+  background_color: $card
+  text_color: $text
+  selected_color: $selection
+  selected_text_color: $accent
+  dim_opacity: 0.6
+  show_other_dashboards: false
+  view_order:
+    - home
+    - cameras
+    - vacuum
+  hidden_views:
+    - map
+    - overview
+    - Карта
+    - Обзор
+  appearance_title: Оформление
+  page_swipe_distance: 48
+  edge_swipe_distance: 32
+views:
+  - title: Главная
+    path: home
+    icon: mdi:home
+    type: sections
+    max_columns: 3
+    dense_section_placement: false
+    sections:
+      - type: grid
+        column_span: 1
+        cards:
+          - type: clock
+            clock_style: digital
+            clock_size: large
+            clock_font_size: 63
+            date_font_size: 19
+            time_format: '24'
+            time_zone: Europe/Moscow
+            show_seconds: false
+            date_format:
+              - weekday-long
+              - day-numeric
+              - month-long
+            grid_options:
+              columns: 12
+              rows: 2
+            clock_color: $text
+            date_color: $secondary
+            no_background: true
+            alignment: left
+          - type: weather-forecast
+            entity: weather.forecast_home_assistant
+            name: Погода
+            show_current: true
+            show_forecast: true
+            forecast_type: daily
+            forecast_slots: 3
+            forecast_detail_days: 7
+            forecast_layout: horizontal
+            forecast_icon_size: 26
+            forecast_font_size: 14
+            temperature_font_size: 36
+            time_zone: Europe/Moscow
+            actual_temperature:
+              entity: sensor.bosch_sensors_outdoor_temperature
+              label: За окном
+              history_hours: 72
+              font_size: 36
+              label_font_size: 12
+              decimals: 1
+              color: $text
+            detail_attributes:
+              - humidity
+              - wind_speed
+              - pressure
+            detail_labels:
+              humidity: Вл.
+              wind_speed: Вет.
+              pressure: Давл.
+            detail_single_line: true
+            detail_font_size: 12
+            detail_separator: ' · '
+            show_wind_direction: false
+            detail_trends:
+              humidity:
+                minutes: 60
+                threshold: 2
+              wind_speed:
+                minutes: 60
+                threshold: 1
+              pressure:
+                minutes: 180
+                threshold: 1
+            grid_options:
+              columns: 12
+              rows: auto
+            background_color: $card
+            detail_color: $secondary
+          - type: custom:ipad-expenses
+            title: Расходы
+            headers:
+              - Сегодня
+              - За месяц
+            total_label: Итого
+            resources:
+              - name: Электричество
+                icon: mdi:flash
+                icon_color: $accent
+                unit: kWh
+                unit_label: кВт·ч
+                tariff: 9.32
+                today: sensor.kukhnia_gaz_meter_elektroenergiia_den
+                month: sensor.kukhnia_gaz_meter_elektroenergiia_mesiats
+                history_months: 12
+              - name: Газ
+                icon: mdi:fire
+                icon_color: $hot
+                unit: m³
+                tariff: 9.39
+                today: sensor.gaz_za_segodnia
+                month: sensor.gaz_za_mesiats
+                history_months: 12
+              - name: Вода
+                icon: mdi:water
+                icon_color: $cold
+                unit: m³
+                history_months: 12
+            history_appearance:
+              detail_width_percent: 92
+              detail_height_percent: 85
+              monthly_value_font_size: 19
+              monthly_cost_font_size: 15
+              monthly_month_font_size: 13
+            appearance:
+              decimals: 0
+              show_resource_names: false
+              horizontal_dividers: true
+              vertical_dividers: false
+              icon_size: 23
+              value_font_size: 21
+              unit_font_size: 13
+              cost_font_size: 16
+              cost_unit_font_size: 12
+              title_font_size: 19
+              header_font_size: 14
+              resource_name_font_size: 12
+              row_padding: 22
+              value_color: $text
+              cost_color: $secondary
+              total_color: $accent
+              background_color: $card
+            grid_options:
+              columns: 12
+              rows: auto
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:ipad-panel
+            appearance:
+              padding: 11
+              gap: 6
+              confirmation_width: 520
+              confirmation_height: 270
+              confirmation_font_size: 24
+              time_zone: Europe/Moscow
+              background_color: $card
+            layout:
+              - height: 44
+                items:
+                  - kind: header
+                    logo: Buderus
+                    logo_background: $card
+                    logo_color: $text
+                    logo_font_size: 20
+                    logo_width: 94
+                    entity: sensor.bosch_sensors_health_status
+                    indicator_entity: binary_sensor.bosch_sensors_flamestatus
+                    indicator_on_color: $success
+                    indicator_off_color: $switch_off
+                    state_labels:
+                      ok: Всё в норме
+                    state_colors:
+                      ok: $secondary
+                      error: $error
+              - height: 130
+                items:
+                  - kind: thermostat
+                    title: Отопление
+                    entity: climate.heating_circuit_hc1_hc1
+                    actual_entity: ''
+                    icon: mdi:thermometer
+                    icon_color: $hot
+                    unit: °C
+                    decimals: 1
+                    target_decimals: 1
+                    value_font_size: 32
+                    button_font_size: 32
+                    button_height: 58
+                    button_width: 54
+                    step: 0.5
+                    background_color: $card
+                    temperature_history:
+                      title: Отопление · история
+                      show_summary: true
+                      left_fraction: 0.5
+                      summary_font_size: 15
+                      hours_to_show: 24
+                      detail_width_percent: 92
+                      detail_height_percent: 85
+                      axis_font_size: 15
+                      legend_font_size: 15
+                      axis_decimals: 0
+                      line_width: 1.3
+                      plot_right_inset: 28
+                      max_points: 1800
+                      unit: °C
+                      series:
+                        - title: Подача
+                          entity: sensor.smart_2_0_smart_2_0_podacha
+                          color: $hot
+                          decimals: 1
+                        - title: Обратка
+                          entity: sensor.smart_2_0_smart_2_0_obratka
+                          color: $cold
+                          decimals: 1
+                    button_color: $control
+                    button_text_color: $accent
+                    font_size: 16
+                    icon_size: 22
+                  - kind: thermostat
+                    title: Горячая вода
+                    entity: water_heater.water_heater_dhw1_dhw1
+                    actual_entity: ''
+                    icon: mdi:water-thermometer
+                    icon_color: $cold
+                    unit: °C
+                    decimals: 1
+                    target_decimals: 0
+                    value_font_size: 32
+                    button_font_size: 32
+                    button_height: 58
+                    button_width: 54
+                    step: 1
+                    background_color: $card
+                    button_color: $control
+                    button_text_color: $accent
+                    font_size: 16
+                    icon_size: 22
+            grid_options:
+              columns: 24
+              rows: auto
+          - type: custom:ipad-panel
+            appearance:
+              padding: 0
+              gap: 10
+              confirmation_width: 520
+              confirmation_height: 270
+              confirmation_font_size: 24
+              time_zone: Europe/Moscow
+              background_color: $background
+              corner_radius: 0
+            layout:
+              - height: 160
+                items:
+                  - kind: switches
+                    title: Лестница
+                    weight: 1
+                    background_color: $card
+                    items:
+                      - title: Общее включение
+                        entity: switch.gostinaia_podsvetka_lestnitsy_obshchaia
+                        font_size: 16
+                        switch_scale: 0.88
+                        font_weight: medium
+                      - title: Ночной режим
+                        entity: switch.podsvetka_lestnitsa_sonoff_1002587b3c_1
+                        font_size: 16
+                        switch_scale: 0.88
+                        font_weight: medium
+                      - title: Подсветка
+                        entity: switch.podsvetka_lestnitsa_sonoff_1002587b3c_2
+                        font_size: 16
+                        switch_scale: 0.88
+                        font_weight: medium
+                    item_gap: 3
+                    switch_scale: 0.9
+                    padding: 12
+                    font_size: 18
+                    title_height: 34
+                    corner_radius: 14
+                    text_color: $text
+                    on_color: $switch_on
+                  - kind: light
+                    title: Свет кухня
+                    icon: mdi:ceiling-light
+                    entity: light.kukhnia_kukhnia_svet
+                    temperature_presets:
+                      - min
+                      - 4000
+                      - 5200
+                      - max
+                    on_color: $accent
+                    font_size: 17
+                    main_switch: true
+                    show_power_in_detail: false
+                    main_switch_scale: 0.88
+                    main_light_confirm: false
+                    nightlight_switch_scale: 0.88
+                    nightlight_entity: light.kukhnia_kukhnia_svet_nightlight
+                    nightlight_label: Ночник
+                    nightlight_icon: mdi:weather-night
+                    nightlight_icon_size: 23
+                    main_fraction: 0.5
+                    switch_on_color: $switch_on
+                    nightlight_font_size: 17
+                    nightlight_confirm: true
+                    detail_width: 460
+                    detail_height: 440
+                    weight: 1
+                    background_color: $card
+                    icon_size: 26
+                    corner_radius: 14
+                    text_color: $text
+                    off_color: $secondary
+                    nightlight_on_color: $accent
+              - height: 122
+                items:
+                  - kind: progress
+                    title: Посудомойка
+                    entity: sensor.bosch_dishwasher_operation_state
+                    progress_entity: sensor.bosch_dishwasher_program_progress
+                    phase_entity: sensor.bosch_dishwasher_program_phase
+                    value_font_size: 38
+                    value_width_percent: 42
+                    phase_font_size: 15
+                    phase_labels:
+                      pre_rinse: Предварительное ополаскивание
+                      pre_rinsing: Предварительное ополаскивание
+                      cleaning: Мойка
+                      washing: Мойка
+                      rinsing: Ополаскивание
+                      intermediate_rinse: Ополаскивание
+                      final_rinse: Финальное ополаскивание
+                      drying: Сушка
+                    icon: mdi:dishwasher
+                    progress_color: $accent
+                    state_labels:
+                      ready: Готова
+                      run: Работает
+                      running: Работает
+                      finished: Завершена
+                    active_states:
+                      - run
+                      - running
+                    weight: 1.0
+                    background_color: $card
+                    font_size: 16
+                    icon_size: 22
+                    padding: 9
+                    value_font_weight: bold
+                    progress_bar_height: 7
+                    text_color: $text
+                    value_color: $accent
+                    icon_color: $secondary
+                    corner_radius: 14
+                    progress_track_color: $divider
+                    title_height: 36
+                  - kind: doors
+                    weight: 1.0
+                    background_color: $card
+                    items:
+                      - title: Дверь 1
+                        entity: binary_sensor.lumi_lumi_sensor_magnet_otkrytie
+                        last_opened_entity: ''
+                        history_hours: 168
+                        date_format: dd.MM HH:mm
+                        today_date_format: HH:mm
+                        font_size: 17
+                        detail_font_size: 15
+                        animate: true
+                        open_color: $warning
+                        closed_color: $secondary
+                        icon_size: 23
+                        padding: 7
+                      - title: Дверь 2
+                        entity: binary_sensor.dom_vne_doma_door_2_otkrytie
+                        last_opened_entity: ''
+                        history_hours: 168
+                        date_format: dd.MM HH:mm
+                        today_date_format: HH:mm
+                        font_size: 17
+                        detail_font_size: 15
+                        animate: true
+                        open_color: $warning
+                        closed_color: $secondary
+                        icon_size: 23
+                        padding: 7
+                    corner_radius: 14
+                    text_color: $text
+                  - kind: action
+                    title: Ворота
+                    icon: mdi:gate
+                    entity: switch.vorota_sonoff_10007cacae
+                    confirm_title: Открыть ворота?
+                    confirm_message: Команда открытия будет передана в Home Assistant.
+                    weight: 0.56
+                    background_color: $card
+                    font_size: 16
+                    icon_size: 31
+                    icon_color: $accent
+                    text_color: $text
+                    corner_radius: 14
+                    font_weight: medium
+                  - kind: action
+                    title: Калитка
+                    icon: mdi:door-open
+                    entity: switch.doomofon_hikvision_door_1_relay
+                    confirm_title: Открыть калитку?
+                    confirm_message: Команда открытия калитки будет передана в Home Assistant.
+                    weight: 0.56
+                    background_color: $card
+                    font_size: 16
+                    icon_size: 31
+                    icon_color: $accent
+                    text_color: $text
+                    corner_radius: 14
+                    font_weight: medium
+            grid_options:
+              columns: 24
+              rows: auto
+          - type: custom:ipad-graph
+            entities:
+              - entity: sensor.kukhnia_gaz_meter_electricity_power
+                name: Мощность
+                color: $accent
+            hours_to_show: 24
+            detail_on_tap: true
+            detail_title: Мощность · история
+            detail_hours: 24
+            detail_appearance:
+              detail_width_percent: 92
+              detail_height_percent: 85
+              axis_font_size: 15
+              legend_font_size: 15
+              axis_decimals: 0
+              line_width: 1.3
+              plot_right_inset: 28
+              max_points: 1800
+            decimals: 0
+            show_title: true
+            value_alignment: right
+            value_font_size: 28
+            unit_font_size: 17
+            value_color: $accent
+            unit_color: $accent
+            stats_font_size: 12
+            plot_right_inset: 22
+            time_zone: Europe/Moscow
+            show:
+              extrema: true
+              average: true
+            grid_options:
+              columns: 24
+              rows: 3
+            stats_color: $secondary
+            background_color: $card
+            line_width: 1.6
+            axis_font_size: 9
+  - title: Камеры
+    path: cameras
+    icon: mdi:cctv
+    type: masonry
+    cards:
+      - type: picture-entity
+        entity: camera.cam9_mainstream
+        name: Камера 9
+        camera_view: live
+        show_name: true
+        show_state: false
+  - title: Пылесос
+    path: vacuum
+    icon: mdi:robot-vacuum
+    type: panel
+    cards:
+      - type: custom:ipad-vacuum
+        title: Dreame L40s Pro Ultra
+        entity: vacuum.gostinaia_dreame_l40s_pro_ultra
+        map_entity: camera.l40s_pro_ultra_map
+        zone_entity: ''
+        zone_domain: dreame_vacuum
+        zone_service: vacuum_clean_zone
+        zone_data_key: zone
+        calibration_attribute: calibration_points
+        last_cleaning_entity: sensor.l40s_pro_ultra_cleaning_history
+        battery_entity: sensor.l40s_pro_ultra_battery_level
+        cleaning_time_entity: sensor.l40s_pro_ultra_cleaning_time
+        cleaned_area_entity: sensor.l40s_pro_ultra_cleaned_area
+        water_warning_entity: ''
+        water_warning_states:
+          - 'on'
+          - low
+          - empty
+        rooms: []
+        time_zone: Europe/Moscow
+        expanded_states:
+          - cleaning
+          - paused
+          - returning
+        confirmations:
+          start: true
+          pause: true
+          dock: true
+        parameters:
+          - title: Режим уборки
+            entity: select.l40s_pro_ultra_cleaning_mode
+            state_labels:
+              sweeping: Сухая
+              mopping: Влажная
+              sweeping_and_mopping: Сухая + влажная
+              mopping_after_sweeping: Сначала сухая, затем влажная
+          - title: Мощность всасывания
+            entity: select.l40s_pro_ultra_suction_level
+            state_labels:
+              quiet: Тихая
+              standard: Стандарт
+              strong: Сильная
+              turbo: Турбо
+          - title: Максимум+
+            entity: switch.l40s_pro_ultra_max_suction_power
+          - title: Влажность швабр
+            entity: number.l40s_pro_ultra_wetness_level
+          - title: Маршрут
+            entity: select.l40s_pro_ultra_cleaning_route
+            state_labels:
+              standard: Стандарт
+              intensive: Интенсивный
+              quick: Быстрый
+              deep: Глубокий
+            route_icons: true
+            icon_size: 30
+            icon_color: $accent
+            option_icons:
+              quick: route-fast
+              fast: route-fast
+              standard: route-standard
+              intensive: route-intensive
+              deep: route-deep
+            choice_row_height: 60
+            choice_font_size: 20
+            choice_width: 500
+            choice_selected_color: $selection
+            choice_selected_text_color: $accent
+        appearance:
+          background_color: $background
+          control_color: $control
+          padding: 12
+          gap: 8
+          font_size: 19
+          parameters_width_percent: 40
+          parameter_height: 68
+          button_height: 56
+          active_refresh_seconds: 2
+          idle_refresh_seconds: 15
+          confirmation_width: 520
+          confirmation_height: 320
+          confirmation_font_size: 24
+          indicator_width: 182
+          indicator_gap: 10
+          map_max_zoom: 8
+          map_auto_focus: true
+          map_focus_margin: 0.12
+          room_font_size: 18
+          disabled_button_color: $divider
+          disabled_text_color: $secondary
+          selected_control_color: $selection
+          zone_hit_radius: 25
+          zone_color: '#52DBB8'
+        indicators:
+          - entity: sensor.l40s_pro_ultra_battery_level
+            name: Заряд
+            show_name: false
+            icon: mdi:battery
+            font_size: 22
+            icon_size: 24
+            name_font_size: 13
+            color: $success
+            unit: '%'
+            decimals: 0
+            color_thresholds:
+              - value: 0
+                color: $error
+              - value: 20
+                color: $warning
+              - value: 50
+                color: $success
+          - entity: sensor.l40s_pro_ultra_cleaned_area
+            name: Убрано
+            show_name: false
+            icon: mdi:floor-plan
+            font_size: 22
+            icon_size: 24
+            name_font_size: 13
+            color: $accent
+            unit: м²
+            decimals: 0
+          - entity: sensor.l40s_pro_ultra_cleaning_time
+            name: Время уборки
+            show_name: false
+            icon: mdi:clock-outline
+            font_size: 22
+            icon_size: 24
+            name_font_size: 13
+            color: $text
+            unit: мин
+            decimals: 0
+          - entity: sensor.l40s_pro_ultra_state
+            name: Состояние
+            show_name: false
+            icon: mdi:robot-vacuum
+            font_size: 17
+            icon_size: 24
+            name_font_size: 13
+            color: $success
+            height: 56
+            state_labels:
+              sweeping: Сухая уборка
+              mopping: Влажная уборка
+              sweeping_and_mopping: Сухая + влажная
+              mopping_after_sweeping: Влажная после сухой
+              idle: Ожидает
+              paused: Пауза
+              error: Ошибка
+              returning: Возвращается
+              charging: Заряжается
+              charging_completed: Заряжен
+              drying: Сушка швабр
+              washing: Промывка швабр
+              returning_to_wash: Возвращается на промывку швабр
+              auto_emptying: Очистка пылесборника
+              second_cleaning: Повторная уборка
+              spot_cleaning: Точечная уборка
+              returning_auto_empty: На очистку
+              building: Построение карты
+              waiting_for_task: Ожидание
+              cleaning: Уборка
+              docked: На базе
+              returning_install_mop: На установку швабр
+              returning_remove_mop: На снятие швабр
+              unknown: Неизвестно
+              unavailable: Недоступен
+              entering_dock: Заезжает на базу
+              leaving_dock: Выезжает с базы
+              upgrading: Обновление ПО
+              clean_summon: Едет к месту уборки
+              station_reset: Сброс базы
+              water_check: Проверка воды
+              clean_add_water: Долив воды
+              washing_paused: Промывка приостановлена
+              remote_control: Ручное управление
+              smart_charging: Умная зарядка
+              human_following: Следует за человеком
+              station_cleaning: Очистка базы
+              returning_to_drain: Возвращается для слива воды
+              draining: Слив воды
+              auto_water_draining: Автослив воды
+              emptying: Опорожнение контейнера
+              dust_bag_drying: Сушка мешка для пыли
+              dust_bag_drying_paused: Сушка мешка на паузе
+              heading_to_extra_cleaning: Едет на доуборку
+              extra_cleaning: Дополнительная уборка
+              finding_pet_paused: Поиск питомца на паузе
+              finding_pet: Ищет питомца
+              shortcut: Выполняет сценарий
+              monitoring: Наблюдение
+              monitoring_paused: Наблюдение на паузе
+              initial_deep_cleaning: Первичная глубокая уборка
+              initial_deep_cleaning_paused: Глубокая уборка на паузе
+              sanitizing: Дезинфекция
+              sanitizing_with_dry: Дезинфекция и сушка
+              changing_mop: Замена швабр
+              changing_mop_paused: Замена швабр на паузе
+              floor_maintaining: Уход за полом
+              floor_maintaining_paused: Уход за полом на паузе
+              remote_pickup: Подбор предмета вручную
+              arranging_items: Раскладывает предметы
+              pet_guarding: Присмотр за питомцем
+              pet_guarding_paused: Присмотр на паузе
+              installing_mop: Установка швабр
+              uninstalling_mop: Снятие швабр
+              intelligent_recharging: Умная подзарядка
+              assisted_cleaning: Уборка с помощником
+              navigating_to_climber: Едет к подъёмнику
+              docking_to_climber: Стыковка с подъёмником
+              climber_docked: На подъёмнике
+              climber_navigating: Перемещение подъёмника
+              climbing_stairs: Подъём по лестнице
+              climbing_stairs_completed: Подъём завершён
+              climber_at_dock: Подъёмник на базе
+              climber_leaving_dock: Подъёмник выезжает с базы
+            state_colors:
+              error: $error
+              paused: $warning
+              returning: $accent
+        buttons:
+          start:
+            label: Старт
+            resume_label: Продолжить
+            background_color: '#227548'
+            text_color: '#FFFFFF'
+            font_size: 24
+            corner_radius: 8
+          pause:
+            label: Пауза
+            background_color: '#C58D25'
+            text_color: '#192333'
+            font_size: 24
+            corner_radius: 8
+          dock:
+            label: На базу
+            background_color: '#1376BC'
+            text_color: '#FFFFFF'
+            font_size: 24
+            corner_radius: 8
+        room_picker:
+          width: 540
+          choice_row_height: 54
+          choice_gap: 7
+          choice_font_size: 19
+          number_font_size: 22
+          number_color: $accent
+          choice_selected_color: $selection
+          choice_selected_text_color: $accent
+        state_labels:
+          sweeping: Сухая уборка
+          mopping: Влажная уборка
+          sweeping_and_mopping: Сухая + влажная
+          mopping_after_sweeping: Влажная после сухой
+          idle: Ожидает
+          paused: Пауза
+          error: Ошибка
+          returning: Возвращается
+          charging: Заряжается
+          charging_completed: Заряжен
+          drying: Сушка швабр
+          washing: Промывка швабр
+          returning_to_wash: Возвращается на промывку швабр
+          auto_emptying: Очистка пылесборника
+          second_cleaning: Повторная уборка
+          spot_cleaning: Точечная уборка
+          returning_auto_empty: На очистку
+          building: Построение карты
+          waiting_for_task: Ожидание
+          cleaning: Уборка
+          docked: На базе
+          returning_install_mop: На установку швабр
+          returning_remove_mop: На снятие швабр
+          unknown: Неизвестно
+          unavailable: Недоступен
+          entering_dock: Заезжает на базу
+          leaving_dock: Выезжает с базы
+          upgrading: Обновление ПО
+          clean_summon: Едет к месту уборки
+          station_reset: Сброс базы
+          water_check: Проверка воды
+          clean_add_water: Долив воды
+          washing_paused: Промывка приостановлена
+          remote_control: Ручное управление
+          smart_charging: Умная зарядка
+          human_following: Следует за человеком
+          station_cleaning: Очистка базы
+          returning_to_drain: Возвращается для слива воды
+          draining: Слив воды
+          auto_water_draining: Автослив воды
+          emptying: Опорожнение контейнера
+          dust_bag_drying: Сушка мешка для пыли
+          dust_bag_drying_paused: Сушка мешка на паузе
+          heading_to_extra_cleaning: Едет на доуборку
+          extra_cleaning: Дополнительная уборка
+          finding_pet_paused: Поиск питомца на паузе
+          finding_pet: Ищет питомца
+          shortcut: Выполняет сценарий
+          monitoring: Наблюдение
+          monitoring_paused: Наблюдение на паузе
+          initial_deep_cleaning: Первичная глубокая уборка
+          initial_deep_cleaning_paused: Глубокая уборка на паузе
+          sanitizing: Дезинфекция
+          sanitizing_with_dry: Дезинфекция и сушка
+          changing_mop: Замена швабр
+          changing_mop_paused: Замена швабр на паузе
+          floor_maintaining: Уход за полом
+          floor_maintaining_paused: Уход за полом на паузе
+          remote_pickup: Подбор предмета вручную
+          arranging_items: Раскладывает предметы
+          pet_guarding: Присмотр за питомцем
+          pet_guarding_paused: Присмотр на паузе
+          installing_mop: Установка швабр
+          uninstalling_mop: Снятие швабр
+          intelligent_recharging: Умная подзарядка
+          assisted_cleaning: Уборка с помощником
+          navigating_to_climber: Едет к подъёмнику
+          docking_to_climber: Стыковка с подъёмником
+          climber_docked: На подъёмнике
+          climber_navigating: Перемещение подъёмника
+          climbing_stairs: Подъём по лестнице
+          climbing_stairs_completed: Подъём завершён
+          climber_at_dock: Подъёмник на базе
+          climber_leaving_dock: Подъёмник выезжает с базы

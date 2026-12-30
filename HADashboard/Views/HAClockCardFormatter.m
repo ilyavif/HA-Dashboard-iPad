@@ -71,6 +71,10 @@ static NSDictionary<NSString *, NSString *> *HAClockDateSeparators(void) {
                           parts:(NSArray<NSString *> *)parts
                          locale:(NSLocale *)locale
                        timeZone:(NSTimeZone *)timeZone {
+    if([locale.localeIdentifier hasPrefix:@"ru"] && [parts isEqual:@[@"weekday-long",@"day-numeric",@"month-long"]]){
+        NSString *label=[self stringFromDate:date format:@"EEEE, d MMMM" locale:locale timeZone:timeZone];
+        if(label.length)return [[[label substringToIndex:1] uppercaseStringWithLocale:locale] stringByAppendingString:[label substringFromIndex:1]];
+    }
     NSMutableString *result = [NSMutableString string];
     BOOL previousWasValue = NO;
     NSDictionary *separators = HAClockDateSeparators();

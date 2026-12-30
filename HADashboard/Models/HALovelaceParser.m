@@ -65,6 +65,7 @@ static NSInteger HACardFeatureRows(NSUInteger featureCount, NSString *position) 
     self = [super init];
     if (self) {
         _title = HASafeDictString(dict, @"title", @"Home");
+        _ipadAppearance=[dict[@"appearance"] isKindOfClass:NSDictionary.class]?[dict[@"appearance"] copy]:@{};
         _ipadMenu = [dict[@"ipad_menu"] isKindOfClass:[NSDictionary class]] ? [dict[@"ipad_menu"] copy] : @{};
 
         NSArray *viewDicts = HASafeDictArrayOrNil(dict, @"views");
@@ -1231,7 +1232,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         NSMutableDictionary *graphProps = [NSMutableDictionary dictionary];
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
-        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill"]) {
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill", @"line_width", @"axis_font_size"]) {
             if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
         }
         for (NSString *key in @[@"value_alignment", @"value_color", @"unit_color", @"stats_color", @"background_color"]) {
@@ -1295,7 +1296,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
         }
         if ([card[@"decimals"] isKindOfClass:[NSNumber class]]) graphProps[@"decimals"] = card[@"decimals"];
         if ([card[@"time_zone"] isKindOfClass:[NSString class]]) graphProps[@"time_zone"] = card[@"time_zone"];
-        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill"]) {
+        for (NSString *key in @[@"show_title", @"value_font_size", @"unit_font_size", @"stats_font_size", @"plot_right_inset", @"show_area_fill", @"line_width", @"axis_font_size"]) {
             if ([card[key] isKindOfClass:[NSNumber class]]) graphProps[key] = card[key];
         }
         for (NSString *key in @[@"value_alignment", @"value_color", @"unit_color", @"stats_color", @"background_color"]) {
@@ -1987,7 +1988,7 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
              sections:(NSMutableArray<HADashboardConfigSection *> *)sections
              allItems:(NSMutableArray<HADashboardConfigItem *> *)allItems {
     NSMutableDictionary *props = [NSMutableDictionary dictionary];
-    for (NSString *key in @[@"clock_style", @"clock_size", @"seconds_motion", @"time_zone", @"ticks", @"face_style", @"clock_color", @"date_color", @"background_color"]) {
+    for (NSString *key in @[@"clock_style", @"clock_size", @"seconds_motion", @"time_zone", @"ticks", @"face_style", @"alignment", @"clock_color", @"date_color", @"background_color"]) {
         if ([card[key] isKindOfClass:[NSString class]]) props[key] = card[key];
     }
     for (NSString *key in @[@"show_seconds", @"no_background", @"border", @"clock_font_size", @"date_font_size"]) {
