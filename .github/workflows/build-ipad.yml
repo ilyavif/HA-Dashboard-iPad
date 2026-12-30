@@ -1,16 +1,16 @@
-name: Build iPad Test 369
+name: Build iPad Test 369 (Intel)
 
 on:
   push:
     branches:
-      - build-369
+      - build-369-intel
 
 permissions:
   contents: read
 
 jobs:
   build-ipad:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 35
 
     steps:
