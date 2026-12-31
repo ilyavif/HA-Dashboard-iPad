@@ -4,6 +4,8 @@
 #import "HACameraEntityCell.h"
 #import "HAConnectionManager.h"
 #import "HAEntity.h"
+#import "HADashboardConfig.h"
+#import "HALovelaceParser.h"
 
 // -----------------------------------------------------------------------
 // Issue #10: crash after pressing Home on iOS 10.
@@ -21,6 +23,11 @@ typedef void (^HACommandCompletion)(id result, NSError *error);
 @property (nonatomic, copy) NSString *currentEntityId;
 @property (nonatomic, strong) AVPlayer *hlsPlayer;
 @property (nonatomic, strong) AVPlayerLayer *hlsPlayerLayer;
+@property (nonatomic, assign) BOOL tabletGrid;
+@property (nonatomic, assign) BOOL fullscreenPlayback;
+@property (nonatomic, strong) HAEntity *previewCamera;
+@property (nonatomic, strong) NSTimer *refreshTimer;
+- (HAEntity *)liveCamera;
 - (void)startHLSStream;
 - (void)playHLSURL:(NSURL *)url;
 - (void)stopRefresh;
@@ -32,6 +39,7 @@ typedef void (^HACommandCompletion)(id result, NSError *error);
 @property (nonatomic, strong) HAEntity *entity;
 @property (nonatomic, strong) NSMutableArray<HACommandCompletion> *capturedCompletions;
 @property (nonatomic, assign) IMP originalSendCommand;
+@property (nonatomic, strong) NSMutableArray<NSString *> *requestedIds;
 @end
 
 @implementation HACameraHLSTests
@@ -49,9 +57,12 @@ typedef void (^HACommandCompletion)(id result, NSError *error);
     // Capture camera/stream completions instead of sending them over the WebSocket.
     self.capturedCompletions = [NSMutableArray array];
     NSMutableArray *captured = self.capturedCompletions;
+    self.requestedIds = [NSMutableArray array];
+    NSMutableArray *ids = self.requestedIds;
     Method method = class_getInstanceMethod([HAConnectionManager class], @selector(sendCommand:completion:));
     self.originalSendCommand = method_setImplementation(method, imp_implementationWithBlock(
         ^(id manager, NSDictionary *command, HACommandCompletion completion) {
+            [ids addObject:command[@"entity_id"] ?: @""];
             [captured addObject:[completion copy]];
         }));
 }
@@ -62,6 +73,56 @@ typedef void (^HACommandCompletion)(id result, NSError *error);
     method_setImplementation(method, self.originalSendCommand);
     self.cell = nil;
     [super tearDown];
+}
+
+- (void)testPreviewRoutingAndReturn {
+    self.cell.tabletGrid = YES;
+    self.cell.previewCamera = [[HAEntity alloc] initWithDictionary:@{
+        @"entity_id": @"camera.preview", @"state": @"idle",
+        @"attributes": @{@"supported_features": @2}
+    }];
+    [self.cell startHLSStream];
+    XCTAssertEqualObjects(self.requestedIds.lastObject, @"camera.preview");
+    [self.cell cancelLoading];
+    HACameraEntityCell *viewer = [[HACameraEntityCell alloc] initWithFrame:CGRectMake(0,0,640,480)];
+    viewer.fullscreenPlayback = YES;
+    [viewer configureWithEntity:self.entity configItem:[[HADashboardConfigItem alloc] init]];
+    [viewer startHLSStream];
+    XCTAssertEqualObjects(self.requestedIds.lastObject, @"camera.front_door");
+    [viewer cancelLoading];
+    [self.cell startHLSStream];
+    XCTAssertEqualObjects(self.requestedIds.lastObject, @"camera.preview");
+    XCTAssertEqual(self.requestedIds.count, 3u);
+}
+
+- (void)testGridDoesNotStartMainStreamWithoutPreview {
+    HADashboardConfigItem *card = [[HADashboardConfigItem alloc] init];
+    card.cardType = @"custom:ipad-camera";
+    card.entityId = self.entity.entityId;
+    [self.cell configureWithEntity:self.entity configItem:card];
+    [self.cell beginLoading];
+    XCTAssertNil(self.cell.liveCamera);
+    XCTAssertNotNil(self.cell.refreshTimer);
+    XCTAssertEqual(self.requestedIds.count, 0u);
+    [self.cell cancelLoading];
+    XCTAssertNil(self.cell.refreshTimer);
+}
+
+- (void)testPreviewConfiguration {
+    for (NSString *candidate in @[@"camera.garden_low", @"camera.garden", @"sensor.garden", @"camera.a/b"]) {
+        NSDictionary *card = @{@"type":@"custom:ipad-camera", @"entity":@"camera.garden",
+                                 @"preview_entity":candidate};
+        HALovelaceDashboard *dashboard = [HALovelaceParser parseDashboardFromDictionary:
+            @{@"views":@[@{@"title":@"Cameras", @"cards":@[card]}]}];
+        HADashboardConfig *config = [HALovelaceParser dashboardConfigFromView:dashboard.views.firstObject columns:3];
+        HADashboardConfigItem *item = config.items.firstObject;
+        XCTAssertEqualObjects(item.entityId, @"camera.garden");
+        if ([candidate isEqualToString:@"camera.garden_low"]) {
+            XCTAssertEqualObjects(item.customProperties[@"preview_entity"], candidate);
+        } else {
+            XCTAssertNil(item.customProperties[@"preview_entity"]);
+        }
+    }
 }
 
 - (NSURL *)streamURL {

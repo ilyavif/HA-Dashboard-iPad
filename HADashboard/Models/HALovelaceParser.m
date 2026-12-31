@@ -1680,6 +1680,15 @@ static NSMutableSet<NSString *> *_HAUnsupportedCardLoggedTypes = nil;
                 }
             }
 
+            if ([cardType isEqualToString:@"custom:ipad-camera"]) {
+                NSString *preview = HASafeDictStringOrNil(card, @"preview_entity");
+                // Accept HA entity IDs only. Never accept stream URLs or credentials in the dashboard.
+                if (preview.length && ![preview isEqualToString:item.entityId] &&
+                    [preview rangeOfString:@"^camera[.][a-z0-9_]+$" options:NSRegularExpressionSearch].length == preview.length) {
+                    props[@"preview_entity"] = preview;
+                }
+            }
+
             // Camera overlay elements: extract entity IDs and tap actions from "elements" array
             // Used by custom:advanced-camera-card and similar camera card types
             if ([cardType hasPrefix:@"custom:"] && [cardType containsString:@"camera"]) {

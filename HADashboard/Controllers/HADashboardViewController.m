@@ -339,6 +339,10 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // UIKit need not call willDisplay again after a fullscreen modal.
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if ([cell isKindOfClass:[HACameraEntityCell class]]) [(HACameraEntityCell *)cell beginLoading];
+    }
     [self checkAppearance:nil];
     if(self.returnToMenu){self.returnToMenu=NO;[self openDrawer];}
     // viewWillAppear may fire before the view is in a window on iOS 9 (self.view.window is nil).
@@ -353,6 +357,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [self stopVisibleCameraStreams];
     [self.paletteTimer invalidate];self.paletteTimer=nil;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self closeDrawer];

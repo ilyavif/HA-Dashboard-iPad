@@ -9,6 +9,7 @@
 #import "HAMJPEGStreamParser.h"
 #import "HALog.h"
 #import <AVFoundation/AVFoundation.h>
+#import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 
 static const NSTimeInterval kSnapshotRefreshInterval = 5.0;
@@ -70,10 +71,15 @@ static const NSInteger kSnapshotPromotionMaxIndex = 3;
 @property (nonatomic, assign) BOOL hlsStatusKVORegistered;  // track KVO registration
 @property (nonatomic, assign) BOOL hlsReadyKVORegistered;   // track KVO registration
 
-// Fullscreen mirror — when set, frames update both snapshotView and this view.
-// Strong ref: the weak reference was zeroed during modal presentation animation.
-@property (nonatomic, strong) UIImageView *fullscreenImageView;
+// Each cell has one playback surface. A fullscreen viewer owns its own cell
+// so a grid reload cannot change the active channel or leave a stale layer.
+@property (nonatomic, assign) BOOL fullscreenPlayback;
+@property (nonatomic, assign) BOOL tabletGrid;
+@property (nonatomic, copy) NSString *previewEntityId;
+@property (nonatomic, strong) HAEntity *previewCamera;
 @property (nonatomic, weak) UIViewController *fullscreenController;
+@property (nonatomic, assign) NSUInteger playbackEpoch;
+@property (nonatomic, assign) BOOL pausedForBackground;
 @property (nonatomic, assign) NSUInteger frameCount; // diagnostic counter
 
 // LIVE badge tracking — only show when frames are actually being delivered
@@ -113,12 +119,32 @@ static HACameraStreamMode currentStreamMode(void) {
     return HACameraStreamModeAuto;
 }
 
+@interface HACameraViewerController : UIViewController
+@property (nonatomic, strong) HACameraEntityCell *camera;
+@end
+
+@implementation HACameraViewerController
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self.camera beginLoading];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [self.camera cancelLoading];
+    [super viewWillDisappear:animated];
+}
+@end
+
 @implementation HACameraEntityCell
 
 - (void)setupSubviews {
     [super setupSubviews];
     self.stateLabel.hidden = YES;
     self.useStreaming = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(cameraBackground:)
+        name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(cameraForeground:)
+        name:UIApplicationDidBecomeActiveNotification object:nil];
 
     // Clear failure flags when WebSocket reconnects
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -318,6 +344,18 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)configureWithEntity:(HAEntity *)entity configItem:(HADashboardConfigItem *)configItem {
+    BOOL grid = [configItem.cardType isEqualToString:@"custom:ipad-camera"] &&
+                !self.fullscreenPlayback && !self.intercomPreview;
+    NSString *preview = grid ? configItem.customProperties[@"preview_entity"] : nil;
+    if (grid != self.tabletGrid || ![(preview ?: @"") isEqualToString:(self.previewEntityId ?: @"")]) {
+        [self stopRefresh];
+        self.previewCamera = nil;
+        self.snapshotView.image = nil;
+        self.needsSnapshotLoad = YES;
+        self.streamFailed = self.hlsFailed = NO;
+    }
+    self.tabletGrid = grid;
+    self.previewEntityId = preview;
     [super configureWithEntity:entity configItem:configItem];
 
     // Hide camera name unless explicitly configured — camera feeds are self-evident
@@ -436,7 +474,7 @@ static HACameraStreamMode currentStreamMode(void) {
 - (void)cameraFullscreenTapped { [self openFullscreen]; }
 
 - (void)openFullscreen {
-    if (self.intercomPreview || self.fullscreenController || !self.entity.isAvailable) return;
+    if (self.intercomPreview || self.fullscreenPlayback || !self.entity.isAvailable) return;
     HALogD(@"cam", @"Fullscreen tapped for %@", self.currentEntityId);
     if (!self.entity) return;
 
@@ -445,40 +483,27 @@ static HACameraStreamMode currentStreamMode(void) {
         if ([responder isKindOfClass:[UIViewController class]]) break;
     }
     UIViewController *vc = (UIViewController *)responder;
-    if (!vc || vc.presentedViewController) return;
+    if (!vc || vc.presentedViewController || !vc.view.window) return;
 
-    UIViewController *fullscreen = [[UIViewController alloc] init];
+    HACameraViewerController *fullscreen = [[HACameraViewerController alloc] init];
     fullscreen.modalPresentationStyle = UIModalPresentationFullScreen;
     fullscreen.view.backgroundColor = [UIColor blackColor];
-    self.fullscreenController = fullscreen;
-
-    // For HLS: move the AVPlayerLayer to fullscreen view
-    // For MJPEG/snapshot: mirror frames via fullscreenImageView property
-    UIImageView *imageView = [[UIImageView alloc] initWithImage:self.snapshotView.image];
-    imageView.contentMode = UIViewContentModeScaleAspectFit;
-    imageView.frame = fullscreen.view.bounds;
-    imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [fullscreen.view addSubview:imageView];
-    imageView.userInteractionEnabled = YES;
-    UITapGestureRecognizer *closeOnDoubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissFullscreenDoubleTap:)];
+    fullscreen.view.opaque = YES;
+    HACameraEntityCell *player = [[HACameraEntityCell alloc] initWithFrame:fullscreen.view.bounds];
+    fullscreen.camera = player;
+    player.fullscreenPlayback = YES;
+    player.fullscreenController = fullscreen;
+    player.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [player configureWithEntity:self.entity configItem:[[HADashboardConfigItem alloc] init]];
+    player.cameraFullscreenButton.hidden = player.cameraPowerButton.hidden = player.cameraSnapshotButton.hidden = YES;
+    player.snapshotView.contentMode = UIViewContentModeScaleAspectFit;
+    player.contentView.layer.cornerRadius = 0;
+    player.layer.cornerRadius = 0;
+    player.backgroundColor = player.contentView.backgroundColor = [UIColor blackColor];
+    [fullscreen.view addSubview:player];
+    UITapGestureRecognizer *closeOnDoubleTap = [[UITapGestureRecognizer alloc] initWithTarget:player action:@selector(dismissFullscreenDoubleTap:)];
     closeOnDoubleTap.numberOfTapsRequired = 2;
-    [imageView addGestureRecognizer:closeOnDoubleTap];
-
-    // For HLS: create a SECOND AVPlayerLayer on the same AVPlayer.
-    // One AVPlayer renders to multiple layers independently.
-    // Moving the existing layer breaks rendering.
-    AVPlayerLayer *fsLayer = nil;
-    if (self.hlsPlayer) {
-        fsLayer = [AVPlayerLayer playerLayerWithPlayer:self.hlsPlayer];
-        fsLayer.videoGravity = AVLayerVideoGravityResizeAspect;
-        [imageView.layer addSublayer:fsLayer];
-    }
-
-    // MJPEG/snapshot: mirror frames
-    self.fullscreenImageView = imageView;
-    HALogD(@"cam", @"Fullscreen opened for %@ — imageView=%p weak=%p streaming=%d hlsPlayer=%@",
-          self.currentEntityId, imageView, self.fullscreenImageView,
-          self.streamParser.isStreaming, self.hlsPlayer ? @"YES" : @"NO");
+    [player.snapshotView addGestureRecognizer:closeOnDoubleTap];
 
     // Close button — top-right
     UIButton *closeButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -492,20 +517,27 @@ static HACameraStreamMode currentStreamMode(void) {
         forState:UIControlStateNormal];
     closeButton.frame = CGRectMake(fullscreen.view.bounds.size.width - 50, 40, 36, 36);
     closeButton.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleBottomMargin;
-    [closeButton addTarget:self action:@selector(dismissFullscreenButton:) forControlEvents:UIControlEventTouchUpInside];
+    [closeButton addTarget:player action:@selector(dismissFullscreenButton:) forControlEvents:UIControlEventTouchUpInside];
     [fullscreen.view addSubview:closeButton];
 
     // Camera name — bottom-left
     UILabel *nameLabel = [[UILabel alloc] init];
-    nameLabel.text = [self.entity friendlyName] ?: self.currentEntityId;
+    nameLabel.text = self.nameLabel.text ?: [self.entity friendlyName] ?: self.currentEntityId;
     nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
     nameLabel.textColor = [UIColor whiteColor];
     nameLabel.frame = CGRectMake(16, fullscreen.view.bounds.size.height - 50, fullscreen.view.bounds.size.width - 100, 30);
     nameLabel.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleWidth;
     [fullscreen.view addSubview:nameLabel];
 
-    // Audio controls — bottom-right (HLS only, MJPEG has no audio)
-    if (self.hlsPlayer) {
+    // No sliding snapshot of the grid. Start the new decoder only after
+    // viewWillDisappear has stopped every visible preview.
+    [self cancelLoading];
+    [vc presentViewController:fullscreen animated:NO completion:nil];
+}
+
+- (void)installFullscreenAudio {
+    UIViewController *fullscreen = self.fullscreenController;
+    if (self.fullscreenPlayback && fullscreen && self.hlsPlayer) {
         BOOL globalMute = [[HAAuthManager sharedManager] cameraGlobalMute];
         UIFont *iconFont = [HAIconMapper mdiFontOfSize:18];
         NSString *muteGlyph = [HAIconMapper glyphForIconName:@"volume-off"] ?: @"🔇";
@@ -553,13 +585,6 @@ static HACameraStreamMode currentStreamMode(void) {
         [fullscreen.view addSubview:volumeSlider];
     }
 
-    __weak AVPlayerLayer *weakFSLayer = fsLayer;
-    [vc presentViewController:fullscreen animated:YES completion:^{
-        __strong AVPlayerLayer *layer = weakFSLayer;
-        if (layer) {
-            layer.frame = imageView.bounds;
-        }
-    }];
 }
 
 - (void)dismissFullscreenButton:(UIButton *)sender { [self dismissFullscreen]; }
@@ -567,16 +592,8 @@ static HACameraStreamMode currentStreamMode(void) {
 - (void)dismissFullscreen {
     UIViewController *presented = self.fullscreenController;
     if (!presented || presented.isBeingDismissed) return;
-    self.fullscreenImageView = nil;
-    // Always re-mute when returning to grid view
-    if (self.hlsPlayer) {
-        self.hlsPlayer.volume = 0;
-    }
-    [presented dismissViewControllerAnimated:YES completion:^{
-        self.fullscreenController = nil;
-        if (self.window) [self beginLoading];
-        else [self cancelLoading];
-    }];
+    [self cancelLoading];
+    [presented dismissViewControllerAnimated:NO completion:nil];
 }
 
 - (void)fullscreenMuteToggled:(UIButton *)sender {
@@ -867,8 +884,34 @@ static HACameraStreamMode currentStreamMode(void) {
     [self layoutOverlayBar];
     // Keep HLS player layer frame in sync with snapshot view
     if (self.hlsPlayerLayer) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         self.hlsPlayerLayer.frame = self.snapshotView.bounds;
+        [CATransaction commit];
     }
+}
+
+// Fullscreen and intercom use the original entity. A tablet grid may
+// open a live stream ONLY from its explicitly paired, distinct preview.
+- (HAEntity *)liveCamera {
+    return self.tabletGrid ? self.previewCamera : self.entity;
+}
+
+- (void)resolvePreview {
+    HAEntity *candidate = nil;
+    if (self.tabletGrid && self.previewEntityId.length &&
+        ![self.previewEntityId isEqualToString:self.currentEntityId]) {
+        candidate = [[HAConnectionManager sharedManager] entityForId:self.previewEntityId];
+        if (!candidate.isAvailable) candidate = nil;
+    }
+    if (![(candidate.entityId ?: @"") isEqualToString:(self.previewCamera.entityId ?: @"")]) {
+        [self stopRefresh];
+        self.snapshotView.image = nil;
+        self.needsSnapshotLoad = YES;
+        self.hlsFailed = self.streamFailed = NO;
+        self.lastResetTime = [NSDate date];
+    }
+    self.previewCamera = candidate;
 }
 
 #pragma mark - Snapshot Fetching
@@ -900,7 +943,7 @@ static HACameraStreamMode currentStreamMode(void) {
         return;
     }
 
-    NSString *proxyPath = [self.entity cameraProxyPath];
+    NSString *proxyPath = [(self.liveCamera ?: self.entity) cameraProxyPath];
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@%@", auth.serverURL, proxyPath]];
     if (!url) {
         HALogW(@"cam", @"fetchSnapshot: invalid URL for %@", self.currentEntityId);
@@ -924,6 +967,8 @@ static HACameraStreamMode currentStreamMode(void) {
 
     __weak typeof(self) weakSelf = self;
     NSString *expectedEntityId = [self.currentEntityId copy];
+    NSUInteger epoch = self.playbackEpoch;
+    NSInteger maxPixels = self.tabletGrid ? 480 : 2048;
     self.currentTask = [self.imageSession dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             if (error && error.code == NSURLErrorCancelled) return;
@@ -937,7 +982,7 @@ static HACameraStreamMode currentStreamMode(void) {
                       error.localizedDescription ?: @"(none)", (unsigned long)data.length);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     __strong typeof(weakSelf) strongSelf = weakSelf;
-                    if (!strongSelf) return;
+                    if (!strongSelf || strongSelf.playbackEpoch != epoch || strongSelf.hlsLive || strongSelf.lastFrameTime) return;
                     if (![strongSelf.currentEntityId isEqualToString:expectedEntityId]) return;
                     [strongSelf.loadingSpinner stopAnimating];
                     strongSelf.consecutiveFailures++;
@@ -953,30 +998,28 @@ static HACameraStreamMode currentStreamMode(void) {
                 return;
             }
 
-            // Force-decode JPEG on this background thread. UIImage imageWithData:
-            // creates a lazily-decoded image — actual pixel decode happens on first
-            // render (main thread). Drawing into a throwaway context forces immediate
-            // decode here, so the main thread just blits pre-decoded pixels.
-            UIImage *lazyImage = [UIImage imageWithData:data];
-            UIImage *image = nil;
-            if (lazyImage) {
-                UIGraphicsBeginImageContextWithOptions(lazyImage.size, YES, lazyImage.scale);
-                [lazyImage drawAtPoint:CGPointZero];
-                image = UIGraphicsGetImageFromCurrentImageContext();
-                UIGraphicsEndImageContext();
-            }
+            // Decode directly at display size. Do not allocate a full-resolution
+            // bitmap and a second drawing context per camera on older iPads.
+            CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+            NSDictionary *options = @{
+                (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(maxPixels),
+                (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES
+            };
+            CGImageRef thumb = src ? CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)options) : NULL;
+            UIImage *image = thumb ? [UIImage imageWithCGImage:thumb] : nil;
+            if (thumb) CGImageRelease(thumb);
+            if (src) CFRelease(src);
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf) return;
+                if (!strongSelf || strongSelf.playbackEpoch != epoch || strongSelf.hlsLive || strongSelf.lastFrameTime) return;
                 if (![strongSelf.currentEntityId isEqualToString:expectedEntityId]) return;
                 [strongSelf.loadingSpinner stopAnimating];
                 if (image) {
                     strongSelf.consecutiveFailures = 0;
                     strongSelf.snapshotView.image = image;
-                    if (strongSelf.fullscreenImageView) {
-                        strongSelf.fullscreenImageView.image = image;
-                    }
                     strongSelf.errorLabel.hidden = YES;
                     [strongSelf layoutOverlayBar];
                 }
@@ -989,10 +1032,10 @@ static HACameraStreamMode currentStreamMode(void) {
 
 - (void)startMJPEGStream {
     HAAuthManager *auth = [HAAuthManager sharedManager];
-    if (!auth.isConfigured || !self.entity) return;
+    if (!auth.isConfigured || !self.liveCamera) return;
     HALogD(@"cam", @"startMJPEG %@ (cell %p)", self.currentEntityId, self);
 
-    NSString *streamPath = [self.entity cameraStreamPath];
+    NSString *streamPath = [self.liveCamera cameraStreamPath];
     if (!streamPath) {
         self.streamFailed = YES;
         [self beginLoading]; // retry will use snapshot fallback
@@ -1012,13 +1055,13 @@ static HACameraStreamMode currentStreamMode(void) {
     self.streamParser = [[HAMJPEGStreamParser alloc] init];
     __weak typeof(self) weakSelf = self;
     NSString *expectedEntityId = [self.currentEntityId copy];
-    HAMJPEGStreamParser *expectedParser = self.streamParser;
+    __weak HAMJPEGStreamParser *expectedParser = self.streamParser;
 
     self.streamParser.frameHandler = ^(UIImage *frame) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
         // Guard: reject frames from a stale parser (cell was reused for a different entity)
-        if (strongSelf.streamParser != expectedParser) return;
+        if (!strongSelf.streamParser || strongSelf.streamParser != expectedParser) return;
         if (![strongSelf.currentEntityId isEqualToString:expectedEntityId]) {
             HALogD(@"cam", @"Rejecting stale frame: expected %@ but cell is now %@ (cell %p)",
                   expectedEntityId, strongSelf.currentEntityId, strongSelf);
@@ -1029,17 +1072,6 @@ static HACameraStreamMode currentStreamMode(void) {
             HALogD(@"cam", @"MJPEG frame %lu for %@", (unsigned long)strongSelf.frameCount, expectedEntityId);
         }
         strongSelf.snapshotView.image = frame;
-        // Mirror to fullscreen view if presented
-        UIImageView *fsIV = strongSelf.fullscreenImageView;
-        if (fsIV) {
-            fsIV.image = frame;
-        }
-        // Log every frame during fullscreen, every 30th otherwise
-        if (fsIV || strongSelf.frameCount % 30 == 1) {
-            HALogD(@"cam", @"Frame %lu for %@ — fs=%p card=%p streaming=%d",
-                  (unsigned long)strongSelf.frameCount, expectedEntityId,
-                  fsIV, strongSelf.snapshotView, strongSelf.streamParser.isStreaming);
-        }
         [strongSelf.loadingSpinner stopAnimating];
         strongSelf.errorLabel.hidden = YES;
         strongSelf.consecutiveFailures = 0;
@@ -1075,7 +1107,7 @@ static HACameraStreamMode currentStreamMode(void) {
     self.streamParser.errorHandler = ^(NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) return;
-        if (strongSelf.streamParser != expectedParser) return;
+        if (!strongSelf.streamParser || strongSelf.streamParser != expectedParser) return;
         HALogW(@"cam", @"MJPEG stream failed: %@ — attempting reconnect (cell %p)", error.localizedDescription, strongSelf);
         strongSelf.streamParser = nil;
         strongSelf.receivingFrames = NO;
@@ -1089,7 +1121,7 @@ static HACameraStreamMode currentStreamMode(void) {
 #pragma mark - HLS Streaming (AVPlayer)
 
 - (void)startHLSStream {
-    if (!self.entity || !self.entity.entityId) {
+    if (!self.liveCamera.entityId) {
         self.hlsFailed = YES;
         [self beginLoading];
         return;
@@ -1108,12 +1140,12 @@ static HACameraStreamMode currentStreamMode(void) {
     if (self.hlsRequestInFlight) return; // Already requesting
 
     self.hlsRequestInFlight = YES;
-    HALogI(@"cam", @"Requesting HLS stream for %@ (cell %p)", self.entity.entityId, self);
+    HALogI(@"cam", @"Requesting HLS stream for %@ (cell %p)", self.liveCamera.entityId, self);
     [self.loadingSpinner startAnimating];
 
     NSDictionary *command = @{
         @"type": @"camera/stream",
-        @"entity_id": self.entity.entityId,
+        @"entity_id": self.liveCamera.entityId,
     };
     __weak typeof(self) weakSelf = self;
     NSString *expectedEntityId = [self.currentEntityId copy];
@@ -1178,13 +1210,15 @@ static HACameraStreamMode currentStreamMode(void) {
 
     // Apply volume: if global mute is OFF, play audio at per-camera volume
     BOOL globalMute = [[HAAuthManager sharedManager] cameraGlobalMute];
-    if (globalMute || self.intercomPreview) {
+    if (globalMute || self.intercomPreview || self.tabletGrid) {
         self.hlsPlayer.volume = 0;
     } else {
         NSString *volKey = [NSString stringWithFormat:@"HACameraVolume_%@", self.currentEntityId];
         CGFloat savedVol = [[NSUserDefaults standardUserDefaults] floatForKey:volKey];
         self.hlsPlayer.volume = (savedVol > 0) ? savedVol : 0.5;
     }
+
+    [self installFullscreenAudio];
 
     // Observe playback errors
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -1208,7 +1242,8 @@ static HACameraStreamMode currentStreamMode(void) {
     [self.hlsPlayerLayer addObserver:self forKeyPath:@"readyForDisplay"
                              options:NSKeyValueObservingOptionNew context:NULL];
     self.hlsReadyKVORegistered = YES;
-    self.hlsPlayerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    self.hlsPlayerLayer.videoGravity = self.fullscreenPlayback ? AVLayerVideoGravityResizeAspect : AVLayerVideoGravityResizeAspectFill;
+    self.hlsPlayerLayer.backgroundColor = [UIColor blackColor].CGColor;
     self.hlsPlayerLayer.frame = self.snapshotView.bounds;
     // DON'T add the layer to the view yet — wait until readyForDisplay confirms
     // video is actually rendering. This prevents a blank HLS layer from covering
@@ -1228,6 +1263,7 @@ static HACameraStreamMode currentStreamMode(void) {
         if (item.status == AVPlayerItemStatusFailed) {
             HALogE(@"cam", @"HLS playback error: %@", item.error.localizedDescription);
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.hlsPlayer.currentItem != item) return;
                 [self stopHLSPlayer];
                 self.hlsFailed = YES;
                 // If MJPEG is still running in parallel, let it continue
@@ -1241,6 +1277,7 @@ static HACameraStreamMode currentStreamMode(void) {
         } else if (item.status == AVPlayerItemStatusReadyToPlay) {
             HALogI(@"cam", @"HLS ready to play for %@", self.currentEntityId);
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.hlsPlayer.currentItem != item) return;
                 [self startHealthCheckTimer];
                 // readyForDisplay KVO may have already fired (or missed) — poll briefly
                 if (!self.receivingFrames) {
@@ -1253,24 +1290,7 @@ static HACameraStreamMode currentStreamMode(void) {
         if (ready) {
             HALogI(@"cam", @"HLS rendering video for %@", self.currentEntityId);
             dispatch_async(dispatch_get_main_queue(), ^{
-                // HLS is confirmed rendering — NOW insert the layer into the view
-                if (self.hlsPlayerLayer && !self.hlsPlayerLayer.superlayer) {
-                    self.hlsPlayerLayer.frame = self.snapshotView.bounds;
-                    [self.snapshotView.layer insertSublayer:self.hlsPlayerLayer atIndex:0];
-                }
-                // Stop MJPEG if it was running in parallel
-                if (self.streamParser) {
-                    HALogI(@"cam", @"HLS confirmed — stopping parallel MJPEG for %@", self.currentEntityId);
-                    [self.streamParser stop];
-                    self.streamParser = nil;
-                }
-                self.receivingFrames = YES;
-                self.hlsLive = YES;
-                self.lastFrameTime = [NSDate date];
-                self.reconnectAttempts = 0;
-                [self updateLiveBadge];
-                [self.loadingSpinner stopAnimating];
-                self.errorLabel.hidden = YES;
+                if (self.hlsPlayerLayer == object) [self showLiveLayer];
             });
         }
     }
@@ -1307,6 +1327,7 @@ static HACameraStreamMode currentStreamMode(void) {
 #pragma mark - LIVE Badge
 
 - (void)updateLiveBadge {
+    if (self.fullscreenPlayback) { self.stateBadge.hidden = YES; return; }
     if (self.receivingFrames) {
         self.stateBadge.text = HALocalizedString(@"cell.camera.badge.live", @"Badge text overlaid on a live-streaming camera cell. Leading/trailing spaces are intentional padding -- keep them. Max ~6 chars.");
         self.stateBadge.backgroundColor = [UIColor colorWithRed:0.2 green:0.8 blue:0.3 alpha:0.8];
@@ -1322,7 +1343,7 @@ static HACameraStreamMode currentStreamMode(void) {
     }
 
     // Show volume button only for active HLS streams
-    BOOL showVolume = !self.intercomPreview && (self.hlsPlayer != nil && self.receivingFrames);
+    BOOL showVolume = !self.intercomPreview && !self.fullscreenPlayback && !self.tabletGrid && (self.hlsPlayer != nil && self.receivingFrames);
     self.cameraVolumeButton.hidden = !showVolume;
     if (showVolume) {
         [self updateGridVolumeIcon];
@@ -1359,24 +1380,33 @@ static HACameraStreamMode currentStreamMode(void) {
     [self updateGridVolumeIcon];
 }
 
-/// Poll readyForDisplay a few times in case KVO missed the transition
+- (void)showLiveLayer {
+    if (!self.hlsPlayerLayer.readyForDisplay) return;
+    [self.currentTask cancel];
+    self.currentTask = nil;
+    [self.streamParser stop];
+    self.streamParser = nil;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.snapshotView.image = nil;
+    self.hlsPlayerLayer.frame = self.snapshotView.bounds;
+    if (!self.hlsPlayerLayer.superlayer) {
+        [self.snapshotView.layer insertSublayer:self.hlsPlayerLayer atIndex:0];
+    }
+    [CATransaction commit];
+    self.receivingFrames = YES;
+    self.hlsLive = YES;
+    self.lastFrameTime = [NSDate date];
+    self.reconnectAttempts = 0;
+    [self updateLiveBadge];
+    [self.loadingSpinner stopAnimating];
+    self.errorLabel.hidden = YES;
+}
+
 - (void)pollReadyForDisplay:(NSInteger)remaining {
-    if (remaining <= 0 || !self.hlsPlayerLayer || self.receivingFrames) return;
+    if (remaining <= 0 || !self.hlsPlayerLayer || self.hlsLive) return;
     if (self.hlsPlayerLayer.readyForDisplay) {
-        HALogI(@"cam", @"HLS readyForDisplay confirmed via poll for %@", self.currentEntityId);
-        if (self.hlsPlayerLayer && !self.hlsPlayerLayer.superlayer) {
-            self.hlsPlayerLayer.frame = self.snapshotView.bounds;
-            [self.snapshotView.layer insertSublayer:self.hlsPlayerLayer atIndex:0];
-        }
-        if (self.streamParser) {
-            [self.streamParser stop];
-            self.streamParser = nil;
-        }
-        self.receivingFrames = YES;
-        self.hlsLive = YES;
-        self.lastFrameTime = [NSDate date];
-        self.reconnectAttempts = 0;
-        [self updateLiveBadge];
+        [self showLiveLayer];
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1461,10 +1491,11 @@ static HACameraStreamMode currentStreamMode(void) {
 
     __weak typeof(self) weakSelf = self;
     NSString *expectedEntityId = [self.currentEntityId copy];
+    NSUInteger epoch = self.playbackEpoch;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || ![strongSelf.currentEntityId isEqualToString:expectedEntityId]) return;
-        if (!strongSelf.window) return;
+        if (!strongSelf.window || !strongSelf.previewLoadingAllowed || strongSelf.playbackEpoch != epoch) return;
 
         // Tear down current stream
         [strongSelf stopHLSPlayer];
@@ -1484,6 +1515,10 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)stopHLSPlayer {
+    if (self.fullscreenPlayback) {
+        [[self.fullscreenController.view viewWithTag:8001] removeFromSuperview];
+        [[self.fullscreenController.view viewWithTag:8002] removeFromSuperview];
+    }
     self.hlsLive = NO;
     if (self.hlsPlayer) {
         [self.hlsPlayer pause];
@@ -1500,6 +1535,7 @@ static HACameraStreamMode currentStreamMode(void) {
                 self.hlsStatusKVORegistered = NO;
             }
         }
+        [self.hlsPlayer replaceCurrentItemWithPlayerItem:nil];
         self.hlsPlayer = nil;
     }
     if (self.hlsPlayerLayer) {
@@ -1507,6 +1543,7 @@ static HACameraStreamMode currentStreamMode(void) {
             [self.hlsPlayerLayer removeObserver:self forKeyPath:@"readyForDisplay"];
             self.hlsReadyKVORegistered = NO;
         }
+        self.hlsPlayerLayer.player = nil;
         [self.hlsPlayerLayer removeFromSuperlayer];
         self.hlsPlayerLayer = nil;
     }
@@ -1564,6 +1601,19 @@ static HACameraStreamMode currentStreamMode(void) {
 - (void)beginLoading {
     if (!self.currentEntityId || !self.entity.isAvailable) return;
     self.previewLoadingAllowed = YES;
+    if (self.tabletGrid) {
+        [self resolvePreview];
+        if (!self.liveCamera) {
+            // Legacy YAML or a disabled secondary camera. Never start the
+            // primary live stream here, even when HLS is globally forced.
+            if (!self.refreshTimer) {
+                [self startRefreshTimer];
+                [self updateLiveBadge];
+                [self fetchSnapshot];
+            }
+            return;
+        }
+    }
 
     HALogD(@"cam", @"beginLoading %@ hlsPlayer=%d hlsReq=%d mjpeg=%d hlsFail=%d streamFail=%d",
               self.currentEntityId, self.hlsPlayer != nil, self.hlsRequestInFlight,
@@ -1573,7 +1623,7 @@ static HACameraStreamMode currentStreamMode(void) {
     if (self.hlsPlayer || self.hlsRequestInFlight) return;
 
     // 1. Snapshot immediately for fast initial display
-    if (!self.snapshotView.image && self.needsSnapshotLoad) {
+    if (!self.tabletGrid && !self.fullscreenPlayback && !self.snapshotView.image && self.needsSnapshotLoad) {
         self.needsSnapshotLoad = NO;
         [self fetchSnapshot];
     }
@@ -1582,13 +1632,13 @@ static HACameraStreamMode currentStreamMode(void) {
     if (self.streamParser.isStreaming) return;
 
     HACameraStreamMode mode = currentStreamMode();
-    BOOL entitySupportsStream = ([self.entity supportedFeatures] & 2) != 0;
+    BOOL entitySupportsStream = ([self.liveCamera supportedFeatures] & 2) != 0;
     BOOL wsConnected = [HAConnectionManager sharedManager].isConnected;
 
     // 2. Try HLS if WS is connected. If HLS fails, error handler falls through to MJPEG.
     //    The HLS player layer is NOT inserted into the view until readyForDisplay confirms,
     //    so it won't cover MJPEG/snapshot frames on devices where HLS fails (iPad 2).
-    if (mode == HACameraStreamModeHLS ||
+    if ((mode == HACameraStreamModeHLS && !self.hlsFailed) ||
         (mode == HACameraStreamModeAuto && entitySupportsStream && wsConnected && !self.hlsFailed)) {
         [self startHLSStream];
         return;
@@ -1603,6 +1653,7 @@ static HACameraStreamMode currentStreamMode(void) {
     // 4. Snapshot polling as last resort
     if (!self.refreshTimer) {
         [self startRefreshTimer];
+        [self fetchSnapshot];
     }
     // Schedule periodic promotion back to streaming (never give up)
     if (mode != HACameraStreamModeSnapshot && !self.promotionTimer) {
@@ -1611,12 +1662,16 @@ static HACameraStreamMode currentStreamMode(void) {
 }
 
 - (void)cancelLoading {
-    if (self.fullscreenImageView) return; // fullscreen uses the same stream
     self.previewLoadingAllowed = NO;
     [self stopRefresh];
+    self.snapshotView.image = nil;
+    self.needsSnapshotLoad = YES;
+    [self.loadingSpinner stopAnimating];
+    [self updateLiveBadge];
 }
 
 - (void)stopRefresh {
+    self.playbackEpoch++;
     [self.refreshTimer invalidate];
     self.refreshTimer = nil;
     [self.promotionTimer invalidate];
@@ -1663,7 +1718,14 @@ static HACameraStreamMode currentStreamMode(void) {
 
 - (void)cameraEntityDidUpdate:(NSNotification *)note {
     HAEntity *entity = note.userInfo[@"entity"];
+    if (self.tabletGrid && [entity.entityId isEqualToString:self.previewEntityId]) {
+        if (self.previewLoadingAllowed && self.window && (entity.isAvailable != (self.previewCamera != nil))) {
+            [self beginLoading];
+        }
+        return;
+    }
     if (!entity || ![entity.entityId isEqualToString:self.currentEntityId]) return;
+    if (self.tabletGrid && !self.previewCamera) return;
     if (!self.previewLoadingAllowed || !self.window) return;
 
     // If we're not actively receiving video and the server is telling us about
@@ -1716,20 +1778,24 @@ static HACameraStreamMode currentStreamMode(void) {
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) {
-        // Don't stop the stream if fullscreen is presented — the cell loses its
-        // window during modal presentation but the stream must continue to deliver
-        // frames to fullscreenImageView.
-        if (self.fullscreenImageView) {
-            HALogD(@"cam", @"Cell lost window but fullscreen is active — keeping stream alive for %@", self.currentEntityId);
-            return;
-        }
-        [self stopRefresh];
+        [self cancelLoading];
     }
+}
+
+- (void)cameraBackground:(NSNotification *)note {
+    self.pausedForBackground = self.previewLoadingAllowed && self.window != nil;
+    if (self.pausedForBackground) [self cancelLoading];
+}
+
+- (void)cameraForeground:(NSNotification *)note {
+    if (self.pausedForBackground && self.window) [self beginLoading];
+    self.pausedForBackground = NO;
 }
 
 - (void)prepareForReuse {
     [super prepareForReuse];
-    // Do NOT stop the MJPEG/HLS stream here. If the same entity rebinds
+    if (self.tabletGrid) [self cancelLoading];
+    // For ordinary cells keep the connection across a same-entity reload. If the same entity rebinds
     // (common during collection view reloads), the stream continues
     // uninterrupted. Entity ID guards in frame/error callbacks prevent
     // cross-contamination if a different entity binds.
@@ -1761,6 +1827,7 @@ static HACameraStreamMode currentStreamMode(void) {
 - (void)dealloc {
     [self.healthCheckTimer invalidate];
     [self stopRefresh];
+    [self.imageSession invalidateAndCancel];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 

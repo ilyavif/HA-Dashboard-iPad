@@ -1,0 +1,13 @@
+# Sample card only. Use two HA camera entities for the same physical channel.
+# Replace these examples with your own entity IDs. Do not put credentials here.
+# Without an available preview_entity the grid polls scaled stills every 5 s.
+# Double tap opens entity in a dedicated player. Double tap again to close.
+type: custom:ipad-camera
+name: Camera
+entity: camera.example_main
+preview_entity: camera.example_sub
+dimensions:
+  height: 224
+grid_options:
+  columns: 12
+  rows: auto
