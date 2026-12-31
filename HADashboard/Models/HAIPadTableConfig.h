@@ -13,6 +13,7 @@
 // Returns vendor rectangles only for a valid axis-aligned affine calibration.
 + (NSArray *)vacuumZonesForRects:(NSArray *)rects calibration:(NSArray *)points imageWidth:(double)width imageHeight:(double)height;
 + (NSArray *)vacuumFocusRectForMap:(NSDictionary *)attributes calibration:(NSArray *)points imageWidth:(double)width imageHeight:(double)height;
++ (NSArray<NSDictionary *> *)vacuumMapChoices:(NSDictionary *)config;
 + (BOOL)vacuumUsesExpandedMap:(NSDictionary *)config state:(NSString *)state;
 + (BOOL)progressIsActive:(NSDictionary *)config operation:(HAEntity *)operation;
 + (NSString *)progressStatus:(NSDictionary *)config operation:(HAEntity *)operation phase:(HAEntity *)phase;

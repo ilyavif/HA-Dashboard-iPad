@@ -70,6 +70,7 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 @property (nonatomic, strong) NSSet<NSString *> *conditionEntityIds; // entity IDs used in visibility conditions
 @property (nonatomic, strong) HALovelaceDashboard *lovelaceDashboard;
 @property (nonatomic, assign) NSUInteger selectedViewIndex;
+@property (nonatomic, assign) BOOL openingCameraApp;
 @property (nonatomic, assign) BOOL statesLoaded;
 @property (nonatomic, assign) BOOL lovelaceLoaded;
 @property (nonatomic, assign) BOOL lovelaceFetchDone; // YES after fetch succeeds or fails
@@ -384,12 +385,20 @@ static NSString * const kSectionHeaderReuseId = @"HASectionHeader";
 }
 
 - (BOOL)prefersStatusBarHidden {
-    return [[HAAuthManager sharedManager] isKioskMode];
+    if (![[HAAuthManager sharedManager] isKioskMode]) return NO;
+    id enabled = self.lovelaceDashboard.ipadMenu[@"home_status_bar"];
+    HALovelaceView *page = [self.lovelaceDashboard viewAtIndex:self.selectedViewIndex];
+    return !([enabled isEqual:@YES] && [page.path isEqual:@"home"]);
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return [HATheme effectiveDarkMode] ? UIStatusBarStyleLightContent : UIStatusBarStyleDefault;
 }
 
 #pragma mark - Theme
 
 - (void)applyTheme {
+    [self setNeedsStatusBarAppearanceUpdate];
     BOOL isGradient = [HATheme isGradientEnabled];
     if (isGradient) {
         self.view.backgroundColor = [HATheme effectiveDarkMode] ? [UIColor blackColor] : [UIColor whiteColor];
@@ -1406,6 +1415,7 @@ static inline NSString *HANormalizeState(id val) {
 }
 
 - (void)rebuildDashboard {
+    [self setNeedsStatusBarAppearanceUpdate];
     if(self.lovelaceDashboard && [self syncIPadPalette])[self applyTheme];
     if (!self.statesLoaded) {
         // The entity store may already have cached entities from loadCachedStateIfAvailable
@@ -1916,7 +1926,7 @@ static inline NSString *HANormalizeState(id val) {
     // childViewControllerForStatusBarHidden may not be respected.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    [[UIApplication sharedApplication] setStatusBarHidden:kiosk withAnimation:UIStatusBarAnimationSlide];
+    [[UIApplication sharedApplication] setStatusBarHidden:[self prefersStatusBarHidden] withAnimation:UIStatusBarAnimationSlide];
 #pragma clang diagnostic pop
     [self updateDashboardViewPickerVisibility];
     [self.view layoutIfNeeded];
@@ -2175,8 +2185,61 @@ static inline NSString *HANormalizeState(id val) {
 - (void)closeDrawer {
     [self.drawerOverlay removeFromSuperview];self.drawerOverlay=nil;self.drawerPanel=nil;self.drawerTitle=nil;self.drawerScroll=nil;self.drawerSettings=nil;self.drawerAppearance=nil;self.drawerRows=nil;self.drawerDashboards=nil;
 }
+- (NSUInteger)indexForPanelPath:(NSString *)path {
+    for (NSUInteger i = 0; i < self.lovelaceDashboard.views.count; i++) {
+        if ([self.lovelaceDashboard.views[i].path isEqual:path]) return i;
+    }
+    return NSNotFound;
+}
+
+- (void)openCameraApp {
+    if (self.openingCameraApp) return;
+    // Keep the correct return destination even if iOS evicts the dashboard.
+    NSUInteger home = [self indexForPanelPath:@"home"];
+    if (home != NSNotFound) {
+        if (self.selectedViewIndex != home) [self selectDashboardViewAtIndex:home];
+        else {
+            [self saveSelectedViewSelection];
+            [self.collectionView setContentOffset:CGPointZero animated:NO];
+        }
+    }
+    self.openingCameraApp = YES;
+    NSURL *url = [NSURL URLWithString:@"hik.intent.action.iVMS-4500HD://"];
+    __weak typeof(self) weakSelf = self;
+    void (^finished)(BOOL) = ^(BOOL ok) {
+        HADashboardViewController *panel = weakSelf;
+        panel.openingCameraApp = NO;
+        if (ok || !panel.view.window || panel.presentedViewController) return;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Не удалось открыть iVMS-4500 HD"
+            message:@"Проверьте, установлено ли приложение на iPad." preferredStyle:UIAlertControllerStyleAlert];
+        if ([panel indexForPanelPath:@"cameras"] != NSNotFound) {
+            [alert addAction:[UIAlertAction actionWithTitle:@"Камеры HA" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                [weakSelf selectDashboardViewAtIndex:[weakSelf indexForPanelPath:@"cameras"]];
+            }]];
+        }
+        [alert addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+        [panel presentViewController:alert animated:YES completion:nil];
+    };
+    if (@available(iOS 10.0, *)) {
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:finished];
+    } else {
+#if !TARGET_OS_MACCATALYST
+        finished([[UIApplication sharedApplication] openURL:url]);
+#else
+        finished(NO);
+#endif
+    }
+}
+
 - (void)drawerViewSelected:(UIButton *)sender {
-    NSUInteger i=(NSUInteger)sender.tag;[self closeDrawer];[self selectDashboardViewAtIndex:i];
+    NSUInteger i = (NSUInteger)sender.tag;
+    [self closeDrawer];
+    if ([[self drawerConfig][@"camera_app"] isEqual:@"ivms4500hd"] &&
+        i != NSNotFound && i == [self indexForPanelPath:@"cameras"]) {
+        [self openCameraApp];
+        return;
+    }
+    [self selectDashboardViewAtIndex:i];
 }
 - (void)drawerDashboardSelected:(UIButton *)sender {
     if(sender.tag<0 || (NSUInteger)sender.tag>=self.drawerDashboards.count)return;
@@ -2691,6 +2754,13 @@ isFullWidthItemAtIndexPath:(NSIndexPath *)indexPath {
          configProperties:(NSDictionary *)props {
     // Check for configured action
     NSDictionary *actionDict = props[actionType];
+    if ([actionType isEqual:@"tap_action"] && [actionDict isKindOfClass:NSDictionary.class] &&
+        [actionDict[@"action"] isEqual:@"url"] &&
+        [actionDict[@"url_path"] isEqual:@"hik.intent.action.iVMS-4500HD://"] &&
+        [[self drawerConfig][@"camera_app"] isEqual:@"ivms4500hd"]) {
+        [self openCameraApp];
+        return;
+    }
     HAAction *action = [HAAction actionFromDictionary:actionDict];
 
     // No configured action: apply defaults matching previous hardcoded behavior

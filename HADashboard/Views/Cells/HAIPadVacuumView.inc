@@ -72,6 +72,10 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
 @interface HAIPadVacuumView : UIView <UIScrollViewDelegate>
 @property(nonatomic,copy) NSDictionary *config;
 @property(nonatomic,strong) UIImageView *mapImage;
+@property(nonatomic,copy) NSArray<NSDictionary *> *mapChoices;
+@property(nonatomic,assign) NSUInteger mapIndex;
+@property(nonatomic,copy) NSString *lastActiveFloor;
+@property(nonatomic,assign) NSUInteger mapGeneration;
 @property(nonatomic,strong) UIScrollView *mapScroll;
 @property(nonatomic,strong) UIView *mapCanvas;
 @property(nonatomic,assign) CGSize canvasImageSize;
@@ -145,6 +149,10 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
 - (void)refresh {self.dirty=YES;[self setNeedsLayout];}
 - (void)update:(NSDictionary *)config {
     if(![self.config isEqual:config]){
+        self.mapChoices=[HAIPadTableConfig vacuumMapChoices:config];
+        self.mapIndex=0;
+        self.lastActiveFloor=nil;
+        self.mapGeneration++;
         [self.mapTask cancel];self.mapTask=nil;self.mapImage.image=nil;self.mapUpdated=nil;self.lastFetchAttempt=nil;self.frameCalibration=nil;
         [self.zones removeAllObjects];[self.selectedRooms removeAllObjects];self.mode=@"all";self.roomsRequested=NO;self.rooms=@[];self.lastRoomRequest=nil;
         self.statusMessage=nil;self.resolvedZoneEntity=nil;self.manualMap=NO;self.resetMap=YES;self.lastFocus=nil;self.focusAttributes=nil;self.zoneEditMode=NO;
@@ -154,7 +162,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
 - (void)setPageVisible:(BOOL)visible {
     self.visible=visible;
     if(visible){[self refresh];[self startPolling];}
-    else { [self.mapTask cancel];self.mapTask=nil;self.mapUpdated=nil;self.lastFetchAttempt=nil;self.frameCalibration=nil;self.mapImage.image=nil;[self.zones removeAllObjects];self.mode=@"all";[self.selectedRooms removeAllObjects];self.editing=NO;self.zonePan.enabled=NO;self.overlay.userInteractionEnabled=NO;self.manualMap=NO;self.resetMap=YES;self.lastFocus=nil;self.focusAttributes=nil;self.zoneEditMode=NO; }
+    else { self.mapIndex=0;self.mapGeneration++;[self.mapTask cancel];self.mapTask=nil;self.mapUpdated=nil;self.lastFetchAttempt=nil;self.frameCalibration=nil;self.mapImage.image=nil;[self.zones removeAllObjects];self.mode=@"all";[self.selectedRooms removeAllObjects];self.editing=NO;self.zonePan.enabled=NO;self.overlay.userInteractionEnabled=NO;self.manualMap=NO;self.resetMap=YES;self.lastFocus=nil;self.focusAttributes=nil;self.zoneEditMode=NO; }
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
@@ -230,9 +238,46 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     for(NSString *k in @[@"map_id",@"saved_map_id",@"selected_map_id",@"rotation",@"map_name"]) if(map.attributes[k])r[k]=map.attributes[k];
     return r;
 }
+- (NSDictionary *)selectedMapChoice {
+    if (self.expanded || self.mapIndex >= self.mapChoices.count) return nil;
+    return self.mapChoices[self.mapIndex];
+}
+- (NSString *)displayedMapID {
+    return [self selectedMapChoice][@"entity"] ?: PString(self.config[@"map_entity"]);
+}
+- (NSString *)previewFloor {
+    NSDictionary *choice = [self selectedMapChoice];
+    return [choice[@"live"] boolValue] ? nil : choice[@"name"];
+}
+- (BOOL)floorMatchesRobot {
+    NSString *floorName = [self previewFloor];
+    if (!floorName.length) return YES;
+    return [PLive(PString(self.config[@"map_select_entity"])).state isEqual:floorName];
+}
+- (void)discardMapFrame {
+    self.mapGeneration++;
+    [self.mapTask cancel];
+    self.mapTask=nil;
+    self.mapImage.image=nil;
+    self.mapUpdated=nil;
+    self.lastFetchAttempt=nil;
+    self.frameCalibration=nil;
+    self.focusAttributes=nil;
+    self.focusCalibration=nil;
+    self.lastFocus=nil;
+    self.manualMap=NO;
+    self.resetMap=YES;
+    self.editing=NO;
+    self.zoneEditMode=NO;
+    self.activeZone=-1;
+    [self.zones removeAllObjects];
+    [self.selectedRooms removeAllObjects];
+    self.mode=@"all";
+    self.statusMessage=nil;
+}
 - (void)fetchMap {
     if(self.mapTask || self.editing)return;
-    NSString *eid=PString(self.config[@"map_entity"]);HAEntity *map=PLive(eid);
+    NSString *eid=[self displayedMapID];HAEntity *map=PLive(eid);
     if(!map || !([map.domain isEqual:@"camera"] || [map.domain isEqual:@"image"]))return;
     CGFloat interval=PSize([self appearance],self.expanded?@"active_refresh_seconds":@"idle_refresh_seconds",self.expanded?2:15,1,120);
     if(self.lastFetchAttempt && -self.lastFetchAttempt.timeIntervalSinceNow<interval)return;
@@ -244,13 +289,14 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     NSURL *url=[NSURL URLWithString:path relativeToURL:base].absoluteURL;if(!url)return;
     NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12];
     [req setValue:[NSString stringWithFormat:@"Bearer %@",token] forHTTPHeaderField:@"Authorization"];
+    NSUInteger generation = self.mapGeneration;
     NSDictionary *before=[self calibrationForMap:map],*config=self.config;
     __weak typeof(self) weak=self;
     __block __weak NSURLSessionDataTask *weakTask=nil;
     NSURLSessionDataTask *task=[self.session dataTaskWithRequest:req completionHandler:^(NSData *data,NSURLResponse *resp,NSError *error){
         UIImage *im=(!error && [resp isKindOfClass:[NSHTTPURLResponse class]] && [(NSHTTPURLResponse *)resp statusCode]==200 && data.length<=20*1024*1024)?[UIImage imageWithData:data]:nil;
         dispatch_async(dispatch_get_main_queue(),^{
-            HAIPadVacuumView *s=weak; if(!s || s.mapTask!=weakTask)return;s.mapTask=nil;
+            HAIPadVacuumView *s=weak; if(!s || s.mapGeneration!=generation || !weakTask || s.mapTask!=weakTask || ![[s displayedMapID] isEqual:eid])return;s.mapTask=nil;
             if(![s.config isEqual:config] || ![s isActuallyVisible] || s.editing || !im || !PLive(eid))return;
             NSDictionary *after=[s calibrationForMap:PLive(eid)];
             NSDictionary *cal=before && [before isEqual:after]?before:nil;
@@ -264,17 +310,18 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
 }
 - (BOOL)mapFresh {
     CGFloat interval=PSize([self appearance],self.expanded?@"active_refresh_seconds":@"idle_refresh_seconds",self.expanded?2:15,1,120);
-    return self.mapUpdated && -self.mapUpdated.timeIntervalSinceNow<MAX(15,interval*3) && PLive(PString(self.config[@"map_entity"]));
+    return self.mapUpdated && -self.mapUpdated.timeIntervalSinceNow<MAX(15,interval*3) && PLive([self displayedMapID]);
 }
 - (NSArray *)zoneData {
-    if(![self mapFresh] || !self.frameCalibration || ![self.frameCalibration isEqual:[self calibrationForMap:PLive(PString(self.config[@"map_entity"]))]])return nil;
+    if(![self mapFresh] || !self.frameCalibration || ![self.frameCalibration isEqual:[self calibrationForMap:PLive([self displayedMapID])]])return nil;
     UIImage *im=self.mapImage.image;if(!im || !im.CGImage || im.imageOrientation!=UIImageOrientationUp)return nil;
     NSMutableArray *rects=[NSMutableArray array];for(NSValue *v in self.zones){CGRect r=v.CGRectValue;[rects addObject:@[@(CGRectGetMinX(r)),@(CGRectGetMinY(r)),@(CGRectGetMaxX(r)),@(CGRectGetMaxY(r))]];}
     return [HAIPadTableConfig vacuumZonesForRects:rects calibration:self.frameCalibration[@"points"] imageWidth:CGImageGetWidth(im.CGImage) imageHeight:CGImageGetHeight(im.CGImage)];
 }
 - (BOOL)canZone {
+    if (![self floorMatchesRobot]) return NO;
     UIImage *im=self.mapImage.image;if(!im.CGImage || im.imageOrientation!=UIImageOrientationUp)return NO;
-    return [PLive([self zoneEntity]).domain isEqual:@"vacuum"] && [self mapFresh] && self.frameCalibration && [self.frameCalibration isEqual:[self calibrationForMap:PLive(PString(self.config[@"map_entity"]))]] && [HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.1,@0.9,@0.9]] calibration:self.frameCalibration[@"points"] imageWidth:CGImageGetWidth(im.CGImage) imageHeight:CGImageGetHeight(im.CGImage)].count>0;
+    return [PLive([self zoneEntity]).domain isEqual:@"vacuum"] && [self mapFresh] && self.frameCalibration && [self.frameCalibration isEqual:[self calibrationForMap:PLive([self displayedMapID])]] && [HAIPadTableConfig vacuumZonesForRects:@[@[@0.1,@0.1,@0.9,@0.9]] calibration:self.frameCalibration[@"points"] imageWidth:CGImageGetWidth(im.CGImage) imageHeight:CGImageGetHeight(im.CGImage)].count>0;
 }
 - (void)sendDomain:(NSString *)domain service:(NSString *)service entity:(NSString *)eid data:(NSDictionary *)data {
     if(!PLive(eid) || self.commandPending || ![self isActuallyVisible])return;
@@ -323,6 +370,8 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     return [@"Последняя уборка: " stringByAppendingString:age];
 }
 - (void)action:(NSString *)kind {
+    NSUInteger generation=self.mapGeneration;
+    if ([kind isEqual:@"start"] && ![self floorMatchesRobot]) return;
     HAEntity *robot=[self robot];if(!robot || self.commandPending)return;
     NSString *state=robot.state,*mode=self.mode;
     NSString *domain=@"vacuum",*service=@"start",*eid=robot.entityId,*title=@"Начать уборку?",*button=@"Старт",*message=@"Уборка всей квартиры.";NSDictionary *data=@{};
@@ -340,6 +389,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     void (^commit)(void)=^{
         HAIPadVacuumView *s=weak;HAEntity *live=[s robot];
         if(!s || ![s.config isEqual:config] || ![live.state isEqual:expectedState] || ![s.mode isEqual:expectedMode] || !PLive(eid))return;
+        if([kind isEqual:@"start"] && (generation!=s.mapGeneration || ![s floorMatchesRobot]))return;
         if([service isEqual:@"clean_area"] && ![s.selectedRooms.array isEqual:rooms])return;
         if(s.editing)return;
         if([expectedMode isEqual:@"zones"] && [kind isEqual:@"start"] && ![expectedState isEqual:@"paused"] && (![s.zones isEqual:zones] || ![s.frameCalibration isEqual:cal] || ![s canZone] || ![[s zoneData] isEqual:data[PString(config[@"zone_data_key"]) ?: @"zone"]]))return;
@@ -358,6 +408,22 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
             [self sendDomain:e.domain service:@"set_value" entity:eid data:@{@"value":@(target)}];
         }
     }
+}
+- (void)activatePreviewFloor {
+    NSString *name = [self previewFloor];
+    NSString *eid = PString(self.config[@"map_select_entity"]);
+    if (!name.length || !eid.length || [self floorMatchesRobot] || self.commandPending) return;
+    if (![@[@"idle",@"docked"] containsObject:[self robot].state ?: @""]) return;
+    NSUInteger generation = self.mapGeneration;
+    __weak typeof(self) weak = self;
+    [HAIPadDetails confirmFrom:self title:@"Сменить карту пылесоса?"
+        message:[NSString stringWithFormat:@"Выбрать «%@» в Dreame? Уборка не запустится.", name]
+        button:@"Выбрать" appearance:[self appearance] action:^{
+            HAIPadVacuumView *panel = weak;
+            if (!panel || generation != panel.mapGeneration || ![[panel previewFloor] isEqual:name] || [panel floorMatchesRobot]) return;
+            if (![@[@"idle",@"docked"] containsObject:[panel robot].state ?: @""]) return;
+            [panel applyParameter:@{@"entity":eid} value:name];
+        }];
 }
 - (UIImage *)routeIconFor:(NSDictionary *)p state:(NSString *)state {
     if(!state.length)return nil;
@@ -491,8 +557,14 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     if(!self.dirty && CGSizeEqualToSize(self.oldSize,size))return;self.dirty=NO;self.oldSize=size;
     HAEntity *e=[self robot];NSString *state=e.state ?: @"unavailable";
     BOOL expanded=[HAIPadTableConfig vacuumUsesExpandedMap:self.config state:state];
-    if(expanded != self.expanded){self.resetMap=YES;self.manualMap=NO;self.lastFocus=nil;self.zoneEditMode=NO;}
-    if(expanded && !self.expanded){[self.zones removeAllObjects];[self.selectedRooms removeAllObjects];self.mode=@"all";}
+    NSString *activeFloor=PLive(PString(self.config[@"map_select_entity"])).state ?: @"";
+    BOOL changedFloor=self.lastActiveFloor && ![self.lastActiveFloor isEqual:activeFloor];
+    self.lastActiveFloor=activeFloor;
+    if(expanded!=self.expanded || changedFloor){
+        self.expanded=expanded;
+        [self discardMapFrame];
+        if([self isActuallyVisible])[self fetchMap];
+    }
     self.expanded=expanded;NSDictionary *a=[self appearance];CGFloat pad=PSize(a,@"padding",12,4,30),gap=PSize(a,@"gap",8,4,20),font=PSize(a,@"font_size",19,12,30),w=size.width-2*pad,h=size.height-2*pad;
     if(w<120||h<180)return;
     CGPoint oldOffset=self.parameterScroll.contentOffset;self.chrome.frame=self.bounds;for(UIView *sub in self.chrome.subviews)[sub removeFromSuperview];
@@ -527,17 +599,45 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
         PLabel(scroll,@"Уборка",CGRectMake(8,0,leftW-16,rowH*.4),font*.85,muted,NSTextAlignmentLeft);
         CGFloat roomW=leftW*.74-3,roomFont=PSize(a,@"room_font_size",font,12,28);
         CGFloat labelsHeight=MAX(rowH*.6,ceil([modeLabel boundingRectWithSize:CGSizeMake(MAX(10,roomW-12),CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:roomFont weight:UIFontWeightSemibold]} context:nil].size.height)+12);
-        HAPanelButton *roomsButton=PButton(scroll,modeLabel,CGRectMake(0,rowH*.4,roomW,labelsHeight),fg,e!=nil,^{[weak chooseRooms];});
+        HAPanelButton *roomsButton=PButton(scroll,modeLabel,CGRectMake(0,rowH*.4,roomW,labelsHeight),fg,e!=nil && [self floorMatchesRobot],^{[weak chooseRooms];});
         roomsButton.titleLabel.font=[UIFont systemFontOfSize:roomFont weight:UIFontWeightSemibold];roomsButton.titleLabel.numberOfLines=0;roomsButton.titleLabel.textAlignment=NSTextAlignmentCenter;roomsButton.titleLabel.adjustsFontSizeToFitWidth=NO;roomsButton.contentEdgeInsets=UIEdgeInsetsMake(4,6,4,6);
         HAPanelButton *allButton=PButton(scroll,@"Вся",CGRectMake(leftW*.74,rowH*.4,leftW*.26,labelsHeight),fg,e!=nil,^{HAIPadVacuumView *s=weak;s.mode=@"all";s.zoneEditMode=NO;[s.zones removeAllObjects];[s.selectedRooms removeAllObjects];s.statusMessage=nil;[s refresh];});
         UIColor *selectionColor=PColor(a,@"selected_control_color",Color(@"#215F91",blue));if([self.mode isEqual:@"all"])allButton.backgroundColor=selectionColor;else if([self.mode isEqual:@"rooms"]&&self.selectedRooms.count)roomsButton.backgroundColor=selectionColor;
         CGFloat y=rowH*.4+labelsHeight+gap;for(id p in parameters){CGFloat ph=PSize(PDict(p),@"height",rowH,44,130);[self parameter:PDict(p) in:scroll frame:CGRectMake(0,y,leftW,ph)];y+=ph+gap;}scroll.contentSize=CGSizeMake(leftW,y);scroll.contentOffset=CGPointMake(0,MAX(0,MIN(oldOffset.y,y-mainH)));
+        NSUInteger count=self.mapChoices.count;
+        if (count>1) {
+            CGFloat width=(mapW-gap*(count-1))/count;
+            for (NSUInteger i=0; i<count; i++) {
+                NSDictionary *choice=self.mapChoices[i];
+                BOOL current=i==self.mapIndex;
+                HAPanelButton *tab=PButton(self.chrome,choice[@"name"],CGRectMake(mapX+i*(width+gap),mapY,width,44),fg,!self.commandPending,^{
+                    HAIPadVacuumView *panel=weak;
+                    if(!panel || panel.expanded || panel.editing || panel.commandPending || panel.mapIndex==i || i>=panel.mapChoices.count)return;
+                    panel.mapIndex=i;
+                    [panel discardMapFrame];
+                    [panel refresh];
+                    [panel fetchMap];
+                });
+                if(current){
+                    tab.backgroundColor=selectionColor;
+                    tab.accessibilityTraits |= UIAccessibilityTraitSelected;
+                }
+            }
+            mapY+=44+gap;
+            mainH-=44+gap;
+        }
         CGFloat bh=44,zoneY=mapY+mainH-bh-28;
         BOOL hasZones=self.zones.count>0 && [self.mode isEqual:@"zones"];
         if(!hasZones)self.activeZone=-1;
         BOOL selected=hasZones && self.activeZone>=0 && self.activeZone<(NSInteger)self.zones.count;
         CGFloat first=hasZones?mapW*.39:mapW;
-        PButton(self.chrome,self.zoneEditMode?@"Готово":(hasZones?@"Изменить зоны":@"Выбрать зону"),CGRectMake(mapX,zoneY,first-4,bh),blue,[self canZone],^{
+        if (![self floorMatchesRobot]) {
+            HAEntity *selector=PLive(PString(self.config[@"map_select_entity"]));
+            BOOL canSwitch=[selector.domain isEqual:@"select"] && [PArray(selector.attributes[@"options"]) containsObject:[self previewFloor]]
+                && !self.commandPending && [@[@"idle",@"docked"] containsObject:state];
+            NSString *caption=canSwitch ? [NSString stringWithFormat:@"Выбрать «%@» в Dreame",[self previewFloor]] : @"Только просмотр";
+            PButton(self.chrome,caption,CGRectMake(mapX,zoneY,mapW,bh),blue,canSwitch,^{[weak activatePreviewFloor];});
+        } else PButton(self.chrome,self.zoneEditMode?@"Готово":(hasZones?@"Изменить зоны":@"Выбрать зону"),CGRectMake(mapX,zoneY,first-4,bh),blue,[self canZone],^{
             HAIPadVacuumView *s=weak;s.mode=@"zones";s.zoneEditMode=!s.zoneEditMode;[s.selectedRooms removeAllObjects];
             s.statusMessage=s.zoneEditMode?@"Один палец — зона, два — карта":nil;[s refresh];
         });
@@ -562,7 +662,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
         follow.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     }
     CGFloat by=pad+h-footer+25,buttonW=(w-2*gap)/3;BOOL live=e && !self.commandPending;
-    BOOL startOK=live && (e.supportedFeatures&8192) && ([@[@"idle",@"docked",@"paused"] containsObject:state]);
+    BOOL startOK=live && [self floorMatchesRobot] && (e.supportedFeatures&8192) && ([@[@"idle",@"docked",@"paused"] containsObject:state]);
     if(!expanded && [self.mode isEqual:@"rooms"])startOK=startOK && self.selectedRooms.count && (e.supportedFeatures&16384);
     if(!expanded && [self.mode isEqual:@"zones"])startOK=startOK && [self canZone] && [self zoneData].count;
     NSArray *specs=@[@[@"start",[state isEqual:@"paused"]?@"Продолжить":@"Старт",@(startOK),@"#27664A"],@[@"pause",@"Пауза",@(live && (e.supportedFeatures&4) && [state isEqual:@"cleaning"]),@"#80622A"],@[@"dock",@"На базу",@(live && (e.supportedFeatures&16) && ![@[@"docked",@"returning"] containsObject:state]),@"#315B87"]];
@@ -576,6 +676,7 @@ static UIImage *VRouteIcon(NSString *kind, CGFloat size, UIColor *color) {
     }
 
     NSString *notice=self.statusMessage;
+    if(!notice && ![self floorMatchesRobot])notice=@"Для старта выберите активную карту пылесоса";
     if(!notice && ![self mapFresh])notice=@"Ожидание свежей карты Dreame";
     if(!notice && self.expanded && !self.manualMap && PFlag(a,@"map_auto_focus",YES) && !self.lastFocus && [state isEqual:@"cleaning"])notice=@"Нет границ комнаты — доступен ручной масштаб";
     if(!notice && !expanded && ![self canZone] && [self mapFresh])notice=@"Для зон нужна калибровка и сущность Dreame";

@@ -32,6 +32,28 @@
 @interface HAIPadTableTests : XCTestCase
 @end
 @implementation HAIPadTableTests
+- (void)testSavedFloorsBeforeLiveMapAndSelectorSubscriptions {
+    NSDictionary *card=[HAIPadTableConfig normalizeCard:@{
+        @"type":@"custom:ipad-vacuum", @"entity":@"vacuum.robot",
+        @"map_entity":@"camera.live", @"map_select_entity":@"select.floor",
+        @"maps":@[@{@"name":@"First", @"entity":@"camera.first"},
+                  @{@"name":@"Second", @"entity":@"image.second"},
+                  @{@"name":@"Duplicate", @"entity":@"camera.first"},
+                  @{@"name":@"Invalid", @"entity":@"camera.foo/bar"},
+                  @{@"name":@"Wrong", @"entity":@"sensor.floor"},
+                  @{@"name":@"Live", @"entity":@"camera.live"}, NSNull.null]
+    }];
+    NSArray *choices=[HAIPadTableConfig vacuumMapChoices:card];
+    XCTAssertEqualObjects([choices valueForKey:@"entity"], (@[@"camera.first",@"image.second",@"camera.live"]));
+    XCTAssertEqualObjects(choices.firstObject[@"name"], @"First");
+    XCTAssertTrue([choices.lastObject[@"live"] boolValue]);
+    NSArray *ids=[HAIPadTableConfig entityIds:card];
+    for (NSString *eid in @[@"camera.first",@"image.second",@"camera.live",@"select.floor"]) {
+        XCTAssertTrue([ids containsObject:eid]);
+    }
+    XCTAssertFalse([ids containsObject:@"sensor.floor"]);
+    XCTAssertEqual([HAIPadTableConfig vacuumMapChoices:@{@"map_entity":@"camera.live"}].count, 1u);
+}
 - (void)testRoomSelectionOrderAndConfirmation {
     NSArray *ids=@[@"a",@"b",@"c",@"d"];
     NSArray *order=[HAIPadTableConfig roomIndices:@[@"d",@"a",@"c",@"d",@"gone"] available:ids];

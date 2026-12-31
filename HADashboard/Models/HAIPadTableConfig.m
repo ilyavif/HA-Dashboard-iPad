@@ -238,12 +238,34 @@ static NSDictionary *GenericSpec(NSDictionary *cell, NSString *prefix) {
     }
     return last;
 }
+// Order is intentional. The first saved floor is the initial preview.
+// The live camera is always last and is used while the robot is working.
++ (NSArray<NSDictionary *> *)vacuumMapChoices:(NSDictionary *)config {
+    NSString *live = Str(config[@"map_entity"]);
+    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableArray *choices = [NSMutableArray array];
+    for (id raw in Array(config[@"maps"])) {
+        NSDictionary *entry = Dict(raw);
+        NSString *name = Str(entry[@"name"]), *eid = Str(entry[@"entity"]);
+        if (!name.length || [eid isEqual:live] || [seen containsObject:eid ?: @""]) continue;
+        if (![eid hasPrefix:@"camera."] && ![eid hasPrefix:@"image."]) continue;
+        if ([eid rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789_."] invertedSet]].location != NSNotFound) continue;
+        if ([eid componentsSeparatedByString:@"."].count != 2 || [eid hasSuffix:@"."]) continue;
+        [seen addObject:eid];
+        [choices addObject:@{@"name":name, @"entity":eid}];
+        if (choices.count == 6) break;
+    }
+    if (live.length) [choices addObject:@{@"name":@"Текущая", @"entity":live, @"live":@YES}];
+    return [choices copy];
+}
+
 + (NSArray<NSString *> *)entityIds:(NSDictionary *)config {
     NSMutableOrderedSet *ids = [NSMutableOrderedSet orderedSet];
     if ([config[@"vacuum_page"] boolValue]) {
-        for (NSString *key in @[@"entity",@"map_entity",@"zone_entity",@"last_cleaning_entity",@"battery_entity",@"cleaning_time_entity",@"cleaned_area_entity",@"water_warning_entity"]) {
+        for (NSString *key in @[@"entity",@"map_entity",@"map_select_entity",@"zone_entity",@"last_cleaning_entity",@"battery_entity",@"cleaning_time_entity",@"cleaned_area_entity",@"water_warning_entity"]) {
             NSString *eid=Str(config[key]); if(eid.length) [ids addObject:eid];
         }
+        for (NSDictionary *map in [self vacuumMapChoices:config]) [ids addObject:map[@"entity"]];
         for (id param in [Array(config[@"parameters"]) arrayByAddingObjectsFromArray:Array(config[@"indicators"])]) {
             NSString *eid=Str(Dict(param)[@"entity"]); if(eid.length) [ids addObject:eid];
         }
